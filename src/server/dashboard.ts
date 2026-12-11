@@ -1908,8 +1908,18 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
     function showBanner(id, ok, text) {
       const el = document.getElementById(id);
+      if (!el) return;
+      el.style.display = '';
       el.className = 'msg-banner ' + (ok ? 'ok' : 'err');
       el.textContent = text;
+    }
+
+    function hideBanner(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.style.display = '';
+      el.className = 'msg-banner';
+      el.textContent = '';
     }
 
     function formatTime(ms) {
@@ -2095,8 +2105,17 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
     async function chooseMethod(mode) {
       modalMode = mode;
       modalShowingResult = false;
-      document.getElementById('modalErrorMsg').style.display = 'none';
-      document.getElementById('modalChooseError').style.display = 'none';
+      hideBanner('modalErrorMsg');
+      hideBanner('modalChooseError');
+
+      if (REQUIRE_API_KEY && !getApiKey()) {
+        showBanner(
+          'modalChooseError',
+          false,
+          'API Key admin belum diisi. Buka tab API terlebih dahulu, lalu masukkan API Key dari .env atau .auth/api-keys.json.'
+        );
+        return;
+      }
 
       if (mode === 'qr') {
         document.getElementById('modalStepChoose').style.display = 'none';
