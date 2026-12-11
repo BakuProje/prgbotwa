@@ -2529,7 +2529,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
     }
 
     let apiKeyReloadTimer = null;
-    const MISSING_KEY_HINT = 'Akses jarak jauh (VPS / Tunnel): demi keamanan, API Key tidak dimuat otomatis. Masukkan API_KEY dari file .env ke kolom Integrasi PRG ADMIN.';
+    const MISSING_KEY_HINT = 'Akses jarak jauh (VPS / Tunnel): demi keamanan, API Key tidak dimuat otomatis. Masukkan API_KEY dari file .env atau .auth/api-keys.json di VPS ke kolom Integrasi PRG ADMIN.';
 
     function isLocalHostname() {
       const h = (window.location && window.location.hostname || '').toLowerCase();
