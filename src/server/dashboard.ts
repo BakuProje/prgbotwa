@@ -2528,11 +2528,19 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       }
     }
 
+    let apiKeyReloadTimer = null;
+    const MISSING_KEY_HINT = 'Akses jarak jauh (VPS / Tunnel): demi keamanan, API Key tidak dimuat otomatis. Masukkan API_KEY dari file .env ke kolom Integrasi PRG ADMIN.';
+
+    function isLocalHostname() {
+      const h = (window.location && window.location.hostname || '').toLowerCase();
+      return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    }
+
     async function initLocalApiKey() {
       const input = document.getElementById('apiKeyInput');
       const saved = localStorage.getItem(STORAGE_KEY) || '';
       if (saved) input.value = saved;
-      if (REQUIRE_API_KEY) {
+      if (REQUIRE_API_KEY && isLocalHostname()) {
         try {
           const res = await fetch('/api/local-credentials');
           if (res.ok) {
@@ -2541,12 +2549,33 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
               input.value = data.apiKey;
               localStorage.setItem(STORAGE_KEY, data.apiKey);
             }
+          } else if (res.status === 403 && !getApiKey()) {
+            showBanner('apiKeyStatus', false, MISSING_KEY_HINT);
+            showBanner('apiKeyManageMsg', false, MISSING_KEY_HINT);
           }
         } catch (e) {}
+      } else if (REQUIRE_API_KEY && !getApiKey()) {
+        showBanner('apiKeyStatus', false, MISSING_KEY_HINT);
+        showBanner('apiKeyManageMsg', false, MISSING_KEY_HINT);
       }
       input.addEventListener('input', () => {
-        localStorage.setItem(STORAGE_KEY, getApiKey());
+        const currentKey = getApiKey();
+        localStorage.setItem(STORAGE_KEY, currentKey);
         renderSnippet();
+        clearTimeout(apiKeyReloadTimer);
+        apiKeyReloadTimer = setTimeout(() => {
+          if (currentKey) {
+            showBanner('apiKeyStatus', true, 'API Key disimpan di browser. Memuat data...');
+            showBanner('apiKeyManageMsg', true, 'API Key disimpan. Memuat daftar kunci...');
+            loadApiKeys();
+            loadChats();
+            connectRealtimeEvents();
+          } else if (REQUIRE_API_KEY) {
+            showBanner('apiKeyStatus', false, MISSING_KEY_HINT);
+            showBanner('apiKeyManageMsg', false, MISSING_KEY_HINT);
+            connectRealtimeEvents();
+          }
+        }, 250);
       });
       renderSnippet();
     }
@@ -2638,6 +2667,16 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
     async function loadApiKeys() {
       const listEl = document.getElementById('apiKeyList');
       if (!listEl) return;
+      if (REQUIRE_API_KEY && !getApiKey()) {
+        listEl.innerHTML = '';
+        const msg = document.createElement('div');
+        msg.style.padding = '16px 4px';
+        msg.style.color = '#991b1b';
+        msg.style.fontSize = '0.86rem';
+        msg.textContent = MISSING_KEY_HINT;
+        listEl.appendChild(msg);
+        return;
+      }
       try {
         const res = await fetch('/api/keys', { headers: authHeaders() });
         const data = await res.json();
@@ -2827,7 +2866,11 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       document.getElementById('keyModalIps').value = '';
       document.getElementById('keyModalChats').value = '';
       document.getElementById('keyModalExpires').value = '';
-      document.getElementById('keyModalErrorMsg').style.display = 'none';
+      if (REQUIRE_API_KEY && !getApiKey()) {
+        showBanner('keyModalErrorMsg', false, 'Isi API Key utama dari file .env di kolom Integrasi PRG ADMIN terlebih dahulu.');
+      } else {
+        document.getElementById('keyModalErrorMsg').style.display = 'none';
+      }
       renderKeyModalSessions();
       document.getElementById('apiKeyModal').classList.add('open');
       setTimeout(() => document.getElementById('keyModalName').focus(), 40);
@@ -2879,6 +2922,10 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       ev.preventDefault();
       const errEl = document.getElementById('keyModalErrorMsg');
       errEl.style.display = 'none';
+      if (REQUIRE_API_KEY && !getApiKey()) {
+        showBanner('keyModalErrorMsg', false, 'API Key utama belum terisi. Masukkan API_KEY dari file .env ke kolom Integrasi PRG ADMIN terlebih dahulu.');
+        return;
+      }
 
       const name = document.getElementById('keyModalName').value.trim();
       const role = document.getElementById('keyModalRole').value;
@@ -3246,6 +3293,10 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
     async function loadChats() {
       const listEl = document.getElementById('chatList');
+      if (REQUIRE_API_KEY && !getApiKey()) {
+        listEl.innerHTML = '<div style="padding:14px; color:#991b1b; font-size:0.84rem;">Masukkan API Key di tab API terlebih dahulu untuk memuat obrolan.</div>';
+        return;
+      }
       if (sessionsCache.length === 0) {
         listEl.innerHTML = '<div style="padding:14px; color:var(--muted); font-size:0.84rem;">Buat sesi di tab Dashboard terlebih dahulu.</div>';
         return;
@@ -3854,6 +3905,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       }
       if (typeof EventSource === 'undefined') return;
       const key = getApiKey();
+      if (REQUIRE_API_KEY && !key) return;
       const url = '/api/events' + (key ? ('?api_key=' + encodeURIComponent(key)) : '');
       const es = new EventSource(url);
       realtimeEventSource = es;
