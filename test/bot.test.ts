@@ -1018,23 +1018,23 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
         code: '411077',
         header: 'PRG BILLING • KLAIM HADIAH',
         buttonText: 'Salin Kode OTP',
-        rewardText: 'Free 1 Jam',
+        rewardText: 'FREE 30 MENIT PS 3',
         ttlMinutes: 5,
       });
       assert.equal(billingOtpMsg.interactiveMessage?.header?.title, 'PRG BILLING');
       assert.equal(
         billingOtpMsg.interactiveMessage?.body?.text,
-        '*KLAIM HADIAH*\nKode OTP untuk klaim hadiah *Free 1 Jam* Anda adalah: *411077*. Sebutkan kode ini ke kasir PRGBilling.'
+        'Kode OTP untuk klaim hadiah *FREE 30 MENIT PS 3* Anda:\n*411077*\nSebutkan kode ini ke kasir *PRG BILLING*.'
       );
       assert.equal(billingOtpMsg.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name, 'cta_copy');
       const billingFallbackText = buildOtpTextFallback({
         code: '411077',
         header: 'PRG BILLING • KLAIM HADIAH',
-        rewardText: 'Free 1 Jam',
+        rewardText: 'FREE 30 MENIT PS 3',
       });
       assert.equal(
         billingFallbackText,
-        '*PRG BILLING*\n\n*KLAIM HADIAH*\nKode OTP untuk klaim hadiah *Free 1 Jam* Anda adalah: *411077*. Sebutkan kode ini ke kasir PRGBilling.\n\n_PRG BOT_'
+        '*PRG BILLING*\n\nKode OTP untuk klaim hadiah *FREE 30 MENIT PS 3* Anda:\n*411077*\nSebutkan kode ini ke kasir *PRG BILLING*.\n\n_PRG BOT_'
       );
 
       const progFailDedupe = new PersistentDedupeStore(testDbPath, true);
@@ -1178,6 +1178,7 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
         assert.equal(fastRes.deliveryMode, 'text');
         assert.equal(fastRes.receiptStatus, 'delivered');
         assert.equal(fastRes.mode, 'text');
+        assert.equal(botInstance.verifyOtp('081234567890', '654321').valid, true);
         assert.equal(sentRawPayloads.length, 1);
         assert.equal(typeof sentRawPayloads[0]?.payload, 'string');
         assert.ok(String(sentRawPayloads[0]?.payload).includes('*654321*'));

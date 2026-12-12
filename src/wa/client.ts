@@ -1375,6 +1375,7 @@ export class PrgWaBot {
       attempts: diagnostics,
     };
     if (ackError === null) {
+      this.otpStore.set(jid, code, ttlMinutes * 60_000);
       await this.recordOutgoingMailbox(jid, publish.id, { conversation: formattedText });
     }
 

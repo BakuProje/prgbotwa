@@ -94,8 +94,9 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
   const rewardLabel = options.rewardText?.trim() || 'Free 1 Jam';
   const defaultBody = isClaimOrBilling
     ? [
-        `*KLAIM HADIAH*`,
-        `Kode OTP untuk klaim hadiah *${rewardLabel}* Anda adalah: *${code}*. Sebutkan kode ini ke kasir PRGBilling.`,
+        `Kode OTP untuk klaim hadiah *${rewardLabel}* Anda:`,
+        `*${code}*`,
+        `Sebutkan kode ini ke kasir *PRG BILLING*.`,
       ].join('\n')
     : [
         `*Kode Verifikasi Pendaftaran*`,
@@ -110,14 +111,10 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
   let bodyText: string;
   const customBody = options.body?.trim();
   if (customBody) {
-    const interpolated = customBody
+    bodyText = customBody
       .replaceAll('{code}', code)
       .replaceAll('{reward}', rewardLabel)
       .replaceAll('{hadiah}', rewardLabel);
-    bodyText =
-      isClaimOrBilling && !/\*?\s*KLAIM\s+HADIAH\s*\*?/i.test(interpolated)
-        ? `*KLAIM HADIAH*\n${interpolated}`
-        : interpolated;
   } else {
     bodyText = defaultBody;
   }
