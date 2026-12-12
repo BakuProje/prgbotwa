@@ -958,7 +958,7 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       assert.equal(crashJson.error, 'Terjadi kesalahan internal pada server.');
       assert.ok(!crashJson.error.includes('prg_k1_'));
 
-      // 5. Rate limit per destination phone (cooldown 30s -> 2nd immediate request hits 429)
+    // 5. Rate limit per destination phone (cooldown 30s -> 2nd immediate request hits 429)
       const firstSend = await fetch(`${baseUrl}/api/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-api-key': 'sec-admin-key-123456' },
@@ -973,6 +973,21 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       });
       assert.equal(secondSend.status, 429);
       assert.ok(secondSend.headers.get('retry-after'));
+
+      // 6. PRG SPIN production sync: localhost/empty activationUrl -> https://prgspin.web.id/verifikasi?token={token}
+      const prodActRes = resolveActivationTargetUrl('http://localhost:3002/verifikasi?token={token}', 'tok123456789012', '123456', '62812');
+      assert.equal(prodActRes.finalUrl, 'https://prgspin.web.id/verifikasi?token=tok123456789012');
+      const prodEmptyActRes = resolveActivationTargetUrl('', 'tok123456789012', '123456', '62812');
+      assert.equal(prodEmptyActRes.finalUrl, 'https://prgspin.web.id/verifikasi?token=tok123456789012');
+      const prodProgressMsg = buildProgressTextFallback({ memberName: 'Andi', hours: 10 });
+      assert.ok(prodProgressMsg.includes('https://prgspin.web.id'));
+      assert.ok(prodProgressMsg.includes('+1 Tiket Spin Gratis'));
+
+      // PRG_BOT_API_KEY / extraEnvKeys works alongside .auth/api-keys.json
+      const envKeyStore = new ApiKeyStore(testDbPath, 'file-admin-key', false, ['prg-bot-env-key-999']);
+      assert.equal(envKeyStore.authenticate('file-admin-key').ok, true);
+      assert.equal(envKeyStore.authenticate('prg-bot-env-key-999').ok, true);
+      assert.equal(envKeyStore.authenticate('invalid-env-key').ok, false);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

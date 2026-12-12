@@ -132,12 +132,21 @@ function constantTimeEquals(a: string, b: string): boolean {
 export class ApiKeyStore {
   private readonly filePath: string;
   private readonly persist: boolean;
+  private readonly extraEnvKeys: readonly string[];
   private readonly records: StoredApiKey[] = [];
   private lastWriteAt = 0;
 
-  constructor(dbPath: string, initialAdminKey = '', persist = true) {
+  constructor(
+    dbPath: string,
+    initialAdminKey = '',
+    persist = true,
+    extraEnvKeys: readonly string[] = []
+  ) {
     this.filePath = join(dirname(dbPath), 'api-keys.json');
     this.persist = persist;
+    this.extraEnvKeys = Array.from(
+      new Set(extraEnvKeys.map((k) => k.trim()).filter(Boolean))
+    );
     this.load(initialAdminKey.trim());
   }
 
@@ -216,7 +225,7 @@ export class ApiKeyStore {
   }
 
   hasAnyConfiguredKeys(): boolean {
-    return this.records.length > 0;
+    return this.records.length > 0 || this.extraEnvKeys.length > 0;
   }
 
   ensureInitializedKey(): string {
@@ -342,7 +351,7 @@ export class ApiKeyStore {
   }
 
   authenticate(candidateKey: string, remoteAddress = ''): ApiAuthResult {
-    if (this.records.length === 0) {
+    if (this.records.length === 0 && this.extraEnvKeys.length === 0) {
       return { ok: false, statusCode: 401, error: 'Unauthorized: API key wajib dikonfigurasi.' };
     }
     if (!candidateKey) {
@@ -351,6 +360,24 @@ export class ApiKeyStore {
 
     const match = this.records.find((rec) => constantTimeEquals(rec.key, candidateKey));
     if (!match) {
+      const matchedEnvKey = this.extraEnvKeys.find((envKey) => constantTimeEquals(envKey, candidateKey));
+      if (matchedEnvKey) {
+        return {
+          ok: true,
+          record: {
+            id: 'env-api-key',
+            name: 'PRG_BOT_API_KEY (Env)',
+            key: matchedEnvKey,
+            role: 'admin',
+            sessions: [],
+            allowedIps: [],
+            allowedChats: [],
+            expiresAt: null,
+            lastUsedAt: Date.now(),
+            createdAt: Date.now(),
+          },
+        };
+      }
       return { ok: false, statusCode: 401, error: 'Unauthorized: API key tidak valid atau tidak ada.' };
     }
 

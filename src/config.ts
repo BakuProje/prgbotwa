@@ -77,6 +77,8 @@ export interface AppConfig {
   readonly host: string;
   readonly port: number;
   readonly apiKey: string;
+  readonly extraApiKeys: readonly string[];
+  readonly appUrl: string;
   readonly allowedOrigins: readonly string[];
   readonly pairingMode: PairingModeConfig;
   readonly pairingPhone: string;
@@ -93,7 +95,15 @@ export interface AppConfig {
 
 const resolvedPort = parsePositiveInt(process.env.PORT, 3000);
 const resolvedPrgSpinUrl =
-  process.env.PRG_SPIN_URL?.trim() || process.env.DEFAULT_PRG_SPIN_URL?.trim() || 'http://localhost:3002';
+  process.env.APP_URL?.trim() ||
+  process.env.PRG_SPIN_URL?.trim() ||
+  process.env.DEFAULT_PRG_SPIN_URL?.trim() ||
+  'https://prgspin.web.id';
+const resolvedApiKeys = Array.from(
+  new Set(
+    [process.env.PRG_BOT_API_KEY?.trim() || '', process.env.API_KEY?.trim() || ''].filter(Boolean)
+  )
+);
 
 export const config: AppConfig = {
   botName: process.env.BOT_NAME?.trim() || 'PRG BOT',
@@ -101,12 +111,16 @@ export const config: AppConfig = {
   dbPath: resolve(process.cwd(), process.env.DB_PATH?.trim() || '.auth/prg-bot.sqlite'),
   host: process.env.HOST?.trim() || '127.0.0.1',
   port: resolvedPort,
-  apiKey: process.env.API_KEY?.trim() || '',
+  apiKey: resolvedApiKeys[0] ?? '',
+  extraApiKeys: resolvedApiKeys,
+  appUrl: resolvedPrgSpinUrl.replace(/\/$/, ''),
   allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS, [
-    `http://localhost:${resolvedPort}`,
-    `http://127.0.0.1:${resolvedPort}`,
+    'https://prgspin.web.id',
+    'https://www.prgspin.web.id',
     'http://localhost:3002',
     'http://127.0.0.1:3002',
+    `http://localhost:${resolvedPort}`,
+    `http://127.0.0.1:${resolvedPort}`,
     resolvedPrgSpinUrl,
   ]),
   pairingMode: parsePairingMode(process.env.PAIRING_MODE),

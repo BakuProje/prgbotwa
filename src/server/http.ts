@@ -10,7 +10,7 @@ import {
 } from '../wa/api-keys';
 import type { ChatListFilter, ChatScope } from '../wa/client';
 import { normalizePhoneToJid } from '../wa/jid';
-import type { VerificationSendMode } from '../wa/otp';
+import { isLocalhostUrl, type VerificationSendMode } from '../wa/otp';
 import type { SessionManager } from '../wa/session-manager';
 import { renderDashboardHtml } from './dashboard';
 import {
@@ -378,7 +378,9 @@ export interface HttpServerOptions {
 }
 
 export function createBotHttpServer(manager: SessionManager, options: HttpServerOptions = {}): Server {
-  const apiKeys = manager.apiKeys ?? new ApiKeyStore(manager.config.dbPath, manager.config.apiKey, false);
+  const apiKeys =
+    manager.apiKeys ??
+    new ApiKeyStore(manager.config.dbPath, manager.config.apiKey, false, manager.config.extraApiKeys ?? []);
   const dashboardHtml = renderDashboardHtml(manager.config.botName, apiKeys.hasAnyConfiguredKeys());
   const logoPng = loadAssetBuffer('prg-logo.png');
   const faviconPng = loadAssetBuffer('prg-favicon.png') ?? logoPng;
@@ -880,11 +882,11 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
         const normalizedJid = normalizePhoneToJid(to, manager.config.defaultCountryCode);
         assertChatAllowed(manager, authKey, to);
         const sessionId = resolveAllowedSession(manager, authKey, pickString(body, 'session', 'sessionId'));
-        const targetUrl = validateAllowedHttpUrl(
-          pickString(body, 'targetUrl', 'websiteUrl', 'url', 'redirectUrl'),
-          'targetUrl',
-          allowedOrigins
-        );
+        const rawTargetUrl = pickString(body, 'targetUrl', 'websiteUrl', 'url', 'redirectUrl');
+        const defaultAppUrl = (manager.config.appUrl || manager.config.defaultPrgSpinUrl || 'https://prgspin.web.id').replace(/\/$/, '');
+        const targetUrl = rawTargetUrl
+          ? validateAllowedHttpUrl(rawTargetUrl, 'targetUrl', allowedOrigins)
+          : defaultAppUrl;
         const dedupeKey = sanitizeBoundedText(
           pickString(body, 'dedupeKey', 'milestoneKey', 'idempotencyKey'),
           'dedupeKey',
@@ -943,6 +945,17 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
           pickString(body, 'mode', 'type', 'verificationMode'),
           pathname === '/api/send-activation' ? 'activation' : 'otp'
         );
+        const defaultAppUrl = (manager.config.appUrl || manager.config.defaultPrgSpinUrl || 'https://prgspin.web.id').replace(/\/$/, '');
+        const rawActivationUrl = pickString(body, 'activationUrl', 'verifyUrl', 'redirectUrl', 'url');
+        const resolvedActivationUrl =
+          mode === 'activation' && (!rawActivationUrl || isLocalhostUrl(rawActivationUrl))
+            ? undefined
+            : validateAllowedHttpUrl(rawActivationUrl, 'activationUrl', allowedOrigins);
+        const rawVerifyUrl = pickString(body, 'verifyUrl', 'url', 'redirectUrl');
+        const resolvedVerifyUrl =
+          mode === 'activation' && (!rawVerifyUrl || isLocalhostUrl(rawVerifyUrl))
+            ? undefined
+            : validateAllowedHttpUrl(rawVerifyUrl, 'verifyUrl', allowedOrigins);
         const validatedInput = {
           to: normalizedJid,
           code: validateOtpInput(pickString(body, 'code', 'otp')),
@@ -952,11 +965,11 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
           buttonText: sanitizeBoundedText(pickString(body, 'buttonText', 'button_text', 'label'), 'buttonText', TEXT_FIELD_LIMITS.buttonText),
           ttlMinutes: pickPositiveNumber(body, 'ttlMinutes', 'ttl_minutes', 'expiresInMinutes'),
           mode,
-          activationUrl: validateAllowedHttpUrl(pickString(body, 'activationUrl', 'verifyUrl', 'redirectUrl', 'url'), 'activationUrl', allowedOrigins),
-          verifyUrl: validateAllowedHttpUrl(pickString(body, 'verifyUrl', 'url', 'redirectUrl'), 'verifyUrl', allowedOrigins),
+          activationUrl: resolvedActivationUrl,
+          verifyUrl: resolvedVerifyUrl,
           urlButtonText: sanitizeBoundedText(pickString(body, 'urlButtonText', 'url_button_text'), 'urlButtonText', TEXT_FIELD_LIMITS.urlButtonText),
           token: validateTokenInput(pickString(body, 'token')),
-          origin: resolveRequestOrigin(req, manager.config.port),
+          origin: defaultAppUrl,
           allowLinkFallback: body.allowLinkFallback === true,
         };
         const phoneRate = limiter.checkPhoneSend(normalizedJid);
@@ -1006,6 +1019,17 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
         assertChatAllowed(manager, authKey, to);
         const sessionId = resolveAllowedSession(manager, authKey, pickString(body, 'session', 'sessionId'));
         const mode = parseSendMode(pickString(body, 'mode', 'type', 'verificationMode'), 'otp');
+        const defaultAppUrl = (manager.config.appUrl || manager.config.defaultPrgSpinUrl || 'https://prgspin.web.id').replace(/\/$/, '');
+        const rawActivationUrl = pickString(body, 'activationUrl', 'verifyUrl', 'redirectUrl', 'url');
+        const resolvedActivationUrl =
+          mode === 'activation' && (!rawActivationUrl || isLocalhostUrl(rawActivationUrl))
+            ? undefined
+            : validateAllowedHttpUrl(rawActivationUrl, 'activationUrl', allowedOrigins);
+        const rawVerifyUrl = pickString(body, 'verifyUrl', 'url', 'redirectUrl');
+        const resolvedVerifyUrl =
+          mode === 'activation' && (!rawVerifyUrl || isLocalhostUrl(rawVerifyUrl))
+            ? undefined
+            : validateAllowedHttpUrl(rawVerifyUrl, 'verifyUrl', allowedOrigins);
         const validatedOtpReq = {
           to: normalizedJid,
           header: sanitizeBoundedText(pickString(body, 'header', 'title'), 'header', TEXT_FIELD_LIMITS.header),
@@ -1014,11 +1038,11 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
           buttonText: sanitizeBoundedText(pickString(body, 'buttonText', 'button_text', 'label'), 'buttonText', TEXT_FIELD_LIMITS.buttonText),
           ttlMinutes: pickPositiveNumber(body, 'ttlMinutes', 'ttl_minutes', 'expiresInMinutes'),
           mode,
-          activationUrl: validateAllowedHttpUrl(pickString(body, 'activationUrl', 'verifyUrl', 'redirectUrl', 'url'), 'activationUrl', allowedOrigins),
-          verifyUrl: validateAllowedHttpUrl(pickString(body, 'verifyUrl', 'url', 'redirectUrl'), 'verifyUrl', allowedOrigins),
+          activationUrl: resolvedActivationUrl,
+          verifyUrl: resolvedVerifyUrl,
           urlButtonText: sanitizeBoundedText(pickString(body, 'urlButtonText', 'url_button_text'), 'urlButtonText', TEXT_FIELD_LIMITS.urlButtonText),
           token: validateTokenInput(pickString(body, 'token')),
-          origin: resolveRequestOrigin(req, manager.config.port),
+          origin: defaultAppUrl,
           allowLinkFallback: body.allowLinkFallback === true,
         };
         const phoneRate = limiter.checkPhoneSend(normalizedJid);

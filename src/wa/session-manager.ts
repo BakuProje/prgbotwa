@@ -59,7 +59,7 @@ export class SessionManager {
   constructor(config: AppConfig) {
     this.config = config;
     this.registryPath = join(dirname(config.dbPath), 'sessions.json');
-    this.apiKeys = new ApiKeyStore(config.dbPath, config.apiKey);
+    this.apiKeys = new ApiKeyStore(config.dbPath, config.apiKey, true, config.extraApiKeys ?? []);
     this.apiKeys.ensureInitializedKey();
     this.progressDedupe = new PersistentDedupeStore(config.dbPath, true);
   }

@@ -1530,7 +1530,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
                 <div id="activationUrlWrap" style="display:none;">
                   <label for="activationUrlInput">URL Target Button Aktivasi PRG SPIN (opsional)</label>
-                  <input id="activationUrlInput" type="text" placeholder="Kosongkan untuk /activate?token=... atau isi http://localhost:5173/verifikasi?token={token}" />
+                  <input id="activationUrlInput" type="text" placeholder="Kosongkan untuk https://prgspin.web.id/verifikasi?token={token}" />
                   <div class="field-hint">Dikirim sebagai tombol CTA URL / Quick Reply (format Aero &amp; Rubby) tanpa menampilkan link URL mentah di isi pesan.</div>
                 </div>
 
@@ -1546,7 +1546,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
                     </div>
                   </div>
                   <label for="progressUrlInput">URL Website PRG SPIN (saat button diklik)</label>
-                  <input id="progressUrlInput" type="text" value="http://localhost:3002" placeholder="http://localhost:3002" />
+                  <input id="progressUrlInput" type="text" value="https://prgspin.web.id" placeholder="https://prgspin.web.id" />
                 </div>
 
                 <div class="row">
@@ -3042,7 +3042,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
       if (currentSnippet === 'progress') {
         box.textContent = [
-          '// Notifikasi WA saat progres member PRG SPIN mencapai 10 jam (+ button Buka PRG SPIN):',
+          '// Notifikasi WA saat progres member PRG SPIN mencapai 10 jam (+ button BUKA PRG SPIN):',
           'const res = await fetch("' + origin + '/api/send-progress", {',
           '  method: "POST",',
           '  headers: { "Content-Type": "application/json", "x-api-key": "' + key + '" },',
@@ -3050,9 +3050,10 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
           '    phone: "081234567890",',
           '    memberName: "Faiz",',
           '    hours: 10,',
-          '    targetUrl: "http://localhost:3002",',
-          '    buttonText: "Buka PRG SPIN",',
-          '    dedupeKey: "user_123_10h"',
+          '    rewardText: "+1 Tiket Spin Gratis",',
+          '    targetUrl: "https://prgspin.web.id",',
+          '    buttonText: "BUKA PRG SPIN",',
+          '    dedupeKey: "progress-10h-faiz"',
           '  })',
           '});',
           'const data = await res.json(); // { ok, mode: "progress", delivered, deliveryMode, targetUrl }'
@@ -3062,7 +3063,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
       if (currentSnippet === 'activation') {
         box.textContent = [
-          '// 1. Kirim Button Aktivasi (cta_url / quick_reply — format Aero & Rubby, tanpa teks link):',
+          '// 1. Kirim Button Aktivasi (cta_url / quick_reply — default https://prgspin.web.id/verifikasi?token={token}):',
           'const res = await fetch("' + origin + '/api/send-activation", {',
           '  method: "POST",',
           '  headers: { "Content-Type": "application/json", "x-api-key": "' + key + '" },',
@@ -3070,10 +3071,10 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
           '    phone: "081234567890",',
           '    mode: "activation",',
           '    buttonText: "AKTIVASI AKUN",',
-          '    activationUrl: "https://domain-prgspin-anda.com/verifikasi?token={token}"',
+          '    activationUrl: "https://prgspin.web.id/verifikasi?token={token}"',
           '  })',
           '});',
-          'const data = await res.json(); // { ok, mode: "activation", delivered, deliveryMode, token, attempts }',
+          'const data = await res.json(); // { ok, mode: "activation", delivered, deliveryMode, token, activationUrl }',
           '',
           '// 2. Di halaman /verifikasi PRG SPIN saat dibuka oleh user, verifikasi token:',
           'const cek = await fetch("' + origin + '/api/activation/verify", {',
@@ -3088,16 +3089,16 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
       if (currentSnippet === 'prompt') {
         box.textContent = [
-          'Integrasikan PRG SPIN dengan PRG BOT WhatsApp Gateway (' + origin + ') memakai header x-api-key: ' + key + '.',
+          'Integrasikan PRG SPIN (https://prgspin.web.id) dengan PRG BOT WhatsApp Gateway (' + origin + ') memakai header x-api-key: ' + key + '.',
           '',
           '1. Verifikasi Pendaftaran:',
-          '   - OTP (6 Digit): POST ' + origin + '/api/send-otp dengan { phone, code, mode: "otp" } (pesan OTP teks bersih tanpa button).',
-          '   - Aktivasi Button (Opsional): POST ' + origin + '/api/send-activation dengan { phone, mode: "activation", activationUrl: "<ORIGIN_PRG_SPIN>/verifikasi?token={token}&phone={phone}", buttonText: "AKTIVASI AKUN" }.',
+          '   - OTP (6 Digit): POST ' + origin + '/api/send-otp dengan { phone, code, mode: "otp", header: "PRG ADMIN SPIN", ttlMinutes: 5 } (mendukung cta_copy Salin Kode OTP + fallback teks).',
+          '   - Aktivasi Button: POST ' + origin + '/api/send-activation dengan { phone, mode: "activation", activationUrl: "https://prgspin.web.id/verifikasi?token={token}", buttonText: "AKTIVASI AKUN" }.',
+          '   - Verifikasi Token: POST ' + origin + '/api/activation/verify dengan { token } -> { ok: true, valid: true, phone } (single-use).',
           '2. Notifikasi Progres 10 Jam:',
-          '   - Saat total progres user mencapai >= 10 jam dan belum pernah dikirim notifikasi 10 jam (simpan flag notified_10h_at / dedupeKey di DB):',
+          '   - Saat total progres user mencapai >= 10 jam dan belum pernah dikirim (dedupeKey persisten):',
           '   - Panggil POST ' + origin + '/api/send-progress dengan JSON:',
-          '     { phone, memberName, hours: 10, targetUrl: "<ORIGIN_PRG_SPIN>", buttonText: "Buka PRG SPIN", dedupeKey: "<user_id>_10h" }.',
-          '   - Bot PRG akan mengirim notifikasi WA dengan button tautan langsung menuju website PRG SPIN.'
+          '     { phone, memberName, hours: 10, rewardText: "+1 Tiket Spin Gratis", targetUrl: "https://prgspin.web.id", buttonText: "BUKA PRG SPIN", dedupeKey: "progress-10h-<username>" }.'
         ].join('\\n');
         return;
       }
@@ -3116,7 +3117,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
           '    "phone" => $nomorWa,',
           '    "mode" => $pilihanMode, // "otp" atau "activation"',
           '    "code" => $kodeOtp,',
-          '    "activationUrl" => "https://domain-prgspin-anda.com/verifikasi?token={token}",',
+          '    "activationUrl" => "https://prgspin.web.id/verifikasi?token={token}",',
           '    "header" => "PRG ADMIN SPIN"',
           '  ])',
           ']);',
@@ -3749,7 +3750,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       const rawActUrl = document.getElementById('activationUrlInput').value.trim();
       const previewActUrl = rawActUrl
         ? rawActUrl.replaceAll('{token}', 'demoToken123').replaceAll('{code}', code)
-        : (window.location.origin + '/activate?token=demoToken123');
+        : 'https://prgspin.web.id/verifikasi?token=demoToken123';
 
       const hdrEl = document.getElementById('prevHeader');
       const ftrEl = document.getElementById('prevFooter');
@@ -3787,10 +3788,10 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       }
 
       if (msgTestType === 'progress') {
-        const progBtnLabel = document.getElementById('buttonInput').value.trim() || 'Buka PRG SPIN';
+        const progBtnLabel = document.getElementById('buttonInput').value.trim() || 'BUKA PRG SPIN';
         const progName = document.getElementById('memberNameInput').value.trim() || 'Member PRG SPIN';
         const progHours = document.getElementById('progressHoursInput').value.trim() || '10';
-        const progUrl = document.getElementById('progressUrlInput').value.trim() || 'http://localhost:3002';
+        const progUrl = document.getElementById('progressUrlInput').value.trim() || 'https://prgspin.web.id';
         hdrEl.style.display = 'block';
         ftrEl.style.display = 'block';
         btnEl.style.display = 'block';
@@ -3802,7 +3803,8 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
           : [
               '*Notifikasi Progres ' + progHours + ' Jam*',
               'Halo *' + progName + '*,',
-              'Selamat! Progres Anda telah mencapai *' + progHours + ' jam* di layanan *PRG SPIN*.',
+              'Selamat! Progres bermain Anda telah mencapai *' + progHours + ' jam* di *PRG SPIN*.',
+              'Hadiah/Bonus: *+1 Tiket Spin Gratis*',
               '',
               'Tekan tombol *' + progBtnLabel + '* di bawah untuk langsung masuk ke website *PRG SPIN*.'
             ].join('\\n');
@@ -3812,7 +3814,8 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
 
       hdrEl.style.display = 'block';
       ftrEl.style.display = 'block';
-      btnEl.style.display = 'none';
+      btnEl.style.display = 'block';
+      btnEl.textContent = document.getElementById('buttonInput').value.trim() || 'SALIN KODE';
       hdrEl.textContent = header;
       ftrEl.textContent = footer;
       const rawPreviewBody = customBody

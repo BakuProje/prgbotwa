@@ -37,7 +37,10 @@ import {
   buildActivationQuickReplyMessage,
   buildActivationTemplateUrlMessage,
   buildActivationTextMessage,
+  buildOtpAeroStyleMessage,
+  buildOtpInteractiveMessage,
   buildOtpTextFallback,
+  buildOtpViewOnceV2Message,
   buildProgressAeroUrlMessage,
   buildProgressTemplateUrlMessage,
   buildProgressTextFallback,
@@ -1122,7 +1125,7 @@ export class PrgWaBot {
           token,
           code,
           phoneDisplay,
-          input.origin ?? `http://localhost:${this.config.port}`
+          this.config.appUrl || this.config.defaultPrgSpinUrl || 'https://prgspin.web.id'
         );
         finalUrl = resolved.finalUrl;
         this.activationStore.set({
@@ -1182,7 +1185,7 @@ export class PrgWaBot {
         token,
         code,
         phoneDisplay,
-        input.origin ?? `http://localhost:${this.config.port}`
+        this.config.appUrl || this.config.defaultPrgSpinUrl || 'https://prgspin.web.id'
       );
       this.activationStore.set({
         token,
@@ -1332,29 +1335,91 @@ export class PrgWaBot {
       };
     }
 
+    const otpAttempts = [
+      {
+        mode: 'aero_copy' as const,
+        payload: buildOtpAeroStyleMessage(otpOpts),
+        useBotNode: false,
+        wireOverride: { nativeFlowName: 'cta_copy', stripViewOnceMeta: true },
+      },
+      {
+        mode: 'interactive_view_once_v2_bot' as const,
+        payload: buildOtpViewOnceV2Message(otpOpts),
+        useBotNode: true,
+      },
+      {
+        mode: 'baileys7_cta_copy_direct' as const,
+        payload: buildOtpInteractiveMessage(otpOpts),
+        useBotNode: false,
+      },
+    ];
+
+    if (isGroupJid(jid)) {
+      const publish = await client.message.send(
+        jid,
+        otpAttempts[0].payload,
+        input.quote ? { quote: input.quote } : undefined
+      );
+      await this.recordOutgoingMailbox(jid, publish.id, otpAttempts[0].payload);
+      return {
+        to: jid,
+        code,
+        mode: 'otp',
+        messageId: publish.id,
+        publish,
+        delivered: true,
+        deliveryMode: 'aero_copy',
+        receiptStatus: null,
+      };
+    }
+
+    const { deliveredAttempt, diagnostics } = await this.tryInteractiveAttempts(
+      client,
+      jid,
+      otpAttempts,
+      input.quote
+    );
+
+    if (deliveredAttempt) {
+      this.lastOtpDiagnostics = {
+        at: Date.now(),
+        to: jid,
+        deliveryMode: deliveredAttempt.mode,
+        delivered: true,
+        attempts: diagnostics,
+      };
+      return {
+        to: jid,
+        code,
+        mode: 'otp',
+        messageId: deliveredAttempt.publish.id,
+        publish: deliveredAttempt.publish,
+        delivered: true,
+        deliveryMode: deliveredAttempt.mode,
+        receiptStatus: deliveredAttempt.receiptStatus,
+        attempts: diagnostics,
+      };
+    }
+
     const fallbackText = buildOtpTextFallback(otpOpts);
     const fallbackPublish = await client.message.send(
       jid,
       fallbackText,
       input.quote ? { quote: input.quote } : undefined
     );
-    const fallbackReceipt = isGroupJid(jid)
-      ? null
-      : await this.waitForDeliveryReceipt(fallbackPublish.id, 2500);
-    const diagnostics: OtpAttemptDiagnostic[] = [
-      {
-        mode: 'text_fallback',
-        messageId: fallbackPublish.id,
-        ackError: typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0 ? fallbackPublish.ack.error : null,
-        ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
-        receiptStatus: fallbackReceipt,
-      },
-    ];
+    const fallbackReceipt = await this.waitForDeliveryReceipt(fallbackPublish.id, 2500);
+    diagnostics.push({
+      mode: 'text_fallback',
+      messageId: fallbackPublish.id,
+      ackError: typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0 ? fallbackPublish.ack.error : null,
+      ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
+      receiptStatus: fallbackReceipt,
+    });
     this.lastOtpDiagnostics = {
       at: Date.now(),
       to: jid,
       deliveryMode: 'text_fallback',
-      delivered: isGroupJid(jid) ? true : Boolean(fallbackReceipt),
+      delivered: Boolean(fallbackReceipt),
       attempts: diagnostics,
     };
     await this.recordOutgoingMailbox(jid, fallbackPublish.id, { conversation: fallbackText });
@@ -1362,9 +1427,10 @@ export class PrgWaBot {
     return {
       to: jid,
       code,
+      mode: 'otp',
       messageId: fallbackPublish.id,
       publish: fallbackPublish,
-      delivered: isGroupJid(jid) ? true : Boolean(fallbackReceipt),
+      delivered: Boolean(fallbackReceipt),
       deliveryMode: 'text_fallback',
       receiptStatus: fallbackReceipt,
       attempts: diagnostics,
@@ -1377,7 +1443,7 @@ export class PrgWaBot {
       typeof input.hours === 'number' && Number.isFinite(input.hours) && input.hours > 0
         ? Math.round(input.hours * 10) / 10
         : 10;
-    const targetUrl = input.targetUrl?.trim() || this.config.defaultPrgSpinUrl || 'http://localhost:3002';
+    const targetUrl = input.targetUrl?.trim() || this.config.appUrl || this.config.defaultPrgSpinUrl || 'https://prgspin.web.id';
 
     const dedupe = input.dedupeKey?.trim();
     const scopedDedupe = dedupe ? `${this.sessionId}:${dedupe}` : '';

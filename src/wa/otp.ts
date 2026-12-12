@@ -467,6 +467,21 @@ export function buildOtpTextFallback(options: OtpMessageOptions): string {
 }
 
 /**
+ * Returns true if the supplied URL string points to a localhost / loopback host.
+ */
+export function isLocalhostUrl(rawUrl: string | undefined): boolean {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]';
+  } catch {
+    return /\b(localhost|127\.0\.0\.1|0\.0\.0\.0)\b/i.test(trimmed);
+  }
+}
+
+/**
  * Resolves a final activation URL by substituting `{token}`, `{code}`, or `{phone}`
  * placeholders if present, or appending `?token=...` safely.
  */
@@ -475,12 +490,14 @@ export function resolveActivationTargetUrl(
   token: string,
   code: string,
   phone: string,
-  fallbackOrigin = 'http://localhost:3000'
+  fallbackOrigin = 'https://prgspin.web.id'
 ): { readonly finalUrl: string; readonly redirectBase: string | null } {
+  const cleanOrigin = (fallbackOrigin?.trim() || 'https://prgspin.web.id').replace(/\/$/, '');
   const trimmed = baseOrTemplate?.trim();
-  if (!trimmed) {
+  if (!trimmed || isLocalhostUrl(trimmed)) {
+    const defaultTemplate = `${cleanOrigin}/verifikasi?token={token}`;
     return {
-      finalUrl: `${fallbackOrigin.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token)}`,
+      finalUrl: defaultTemplate.replaceAll('{token}', encodeURIComponent(token)),
       redirectBase: null,
     };
   }
@@ -671,20 +688,22 @@ export function resolveProgressContent(options: ProgressNotificationOptions): {
       ? Math.round(options.hours * 10) / 10
       : 10;
   const memberLabel = options.memberName?.trim() || 'Member PRG SPIN';
-  const targetUrl = options.targetUrl?.trim() || 'http://localhost:3002';
+  const targetUrl = options.targetUrl?.trim() || 'https://prgspin.web.id';
   const rawBtn = options.buttonText?.trim();
   const buttonText =
     !rawBtn || rawBtn === 'SALIN KODE' || rawBtn === 'Salin Kode' || rawBtn === 'AKTIVASI AKUN'
       ? 'Buka PRG SPIN'
       : rawBtn;
-  const rewardLine = options.rewardText?.trim()
-    ? `\nHadiah/Bonus: *${options.rewardText.trim()}*\n`
+  const effectiveReward =
+    options.rewardText?.trim() || (hours >= 10 ? '+1 Tiket Spin Gratis' : '');
+  const rewardLine = effectiveReward
+    ? `\nHadiah/Bonus: *${effectiveReward}*\n`
     : '\n';
 
   const defaultBody = [
     `*Notifikasi Progres ${hours} Jam*`,
     `Halo *${memberLabel}*,`,
-    `Selamat! Progres Anda telah mencapai *${hours} jam* di layanan *PRG SPIN*.${rewardLine}`,
+    `Selamat! Progres bermain Anda telah mencapai *${hours} jam* di *PRG SPIN*.${rewardLine}`,
     `Tekan tombol *${buttonText}* di bawah untuk langsung masuk ke website *PRG SPIN*.`,
   ].join('\n');
 
