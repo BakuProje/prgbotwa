@@ -163,6 +163,7 @@ export interface SendOtpInput {
   readonly body?: string;
   readonly footer?: string;
   readonly buttonText?: string;
+  readonly rewardText?: string;
   readonly ttlMinutes?: number;
   readonly quote?: WaIncomingMessageEvent;
   readonly mode?: VerificationSendMode;
@@ -1110,6 +1111,7 @@ export class PrgWaBot {
       body: input.body,
       footer: input.footer,
       buttonText: input.buttonText,
+      rewardText: input.rewardText,
       verifyUrl: input.verifyUrl,
       urlButtonText: input.urlButtonText,
       ttlMinutes,

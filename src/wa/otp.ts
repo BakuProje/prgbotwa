@@ -28,6 +28,7 @@ export interface OtpMessageOptions {
   readonly body?: string;
   readonly footer?: string;
   readonly buttonText?: string;
+  readonly rewardText?: string;
   readonly ttlMinutes?: number;
   readonly mode?: VerificationSendMode;
   readonly activationUrl?: string;
@@ -72,8 +73,14 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
   const botName = options.botName?.trim() || 'PRG BOT';
   const ttlMinutes = options.ttlMinutes ?? 5;
   const rawHeader = options.header?.trim();
+  const isClaimOrBilling =
+    /klaim\s*hadiah|billing/i.test(rawHeader ?? '') || Boolean(options.rewardText?.trim());
   const headerTitle =
-    !rawHeader || rawHeader === 'SpinHadiah • Verifikasi OTP' ? 'PRG ADMIN SPIN' : rawHeader;
+    !rawHeader || rawHeader === 'SpinHadiah • Verifikasi OTP'
+      ? 'PRG ADMIN SPIN'
+      : /^prg\s*billing(\s*[•·|-]\s*klaim\s*hadiah)?$/i.test(rawHeader)
+        ? 'PRG BILLING'
+        : rawHeader;
   const cleanedFooter = options.footer
     ?.replace(/\s*[•·|-]?\s*Jangan bagikan kode ini\.?/gi, '')
     .trim();
@@ -84,16 +91,11 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
       ? 'SALIN KODE'
       : rawBtn;
 
-  const isClaimOrBilling = /klaim\s*hadiah|billing/i.test(headerTitle);
+  const rewardLabel = options.rewardText?.trim() || 'Free 1 Jam';
   const defaultBody = isClaimOrBilling
     ? [
-        `*Kode Verifikasi Klaim Hadiah*`,
-        `Permintaan verifikasi klaim hadiah Anda di *PRG BILLING / PRG SPIN*.`,
-        ``,
-        `Kode Verifikasi (OTP) Anda:`,
-        `*${code}*`,
-        ``,
-        `Silakan masukkan ${code.length} digit kode di atas untuk menyelesaikan proses klaim hadiah Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
+        `*KLAIM HADIAH*`,
+        `Kode OTP untuk klaim hadiah *${rewardLabel}* Anda adalah: *${code}*. Sebutkan kode ini ke kasir PRGBilling.`,
       ].join('\n')
     : [
         `*Kode Verifikasi Pendaftaran*`,
@@ -105,9 +107,20 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
         `Silakan masukkan ${code.length} digit kode di atas pada halaman verifikasi untuk mengaktifkan akun Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
       ].join('\n');
 
-  const bodyText = options.body?.trim()
-    ? options.body.trim().replaceAll('{code}', code)
-    : defaultBody;
+  let bodyText: string;
+  const customBody = options.body?.trim();
+  if (customBody) {
+    const interpolated = customBody
+      .replaceAll('{code}', code)
+      .replaceAll('{reward}', rewardLabel)
+      .replaceAll('{hadiah}', rewardLabel);
+    bodyText =
+      isClaimOrBilling && !/\*?\s*KLAIM\s+HADIAH\s*\*?/i.test(interpolated)
+        ? `*KLAIM HADIAH*\n${interpolated}`
+        : interpolated;
+  } else {
+    bodyText = defaultBody;
+  }
 
   return {
     headerTitle,

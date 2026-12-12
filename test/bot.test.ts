@@ -989,16 +989,29 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       assert.equal(envKeyStore.authenticate('prg-bot-env-key-999').ok, true);
       assert.equal(envKeyStore.authenticate('invalid-env-key').ok, false);
 
-      // 7. PRGBilling OTP klaim hadiah + 503 when WA disconnected on /api/send-progress
+      // 7. PRGBilling OTP klaim hadiah format + 503 when WA disconnected on /api/send-progress
       const billingOtpMsg = buildOtpInteractiveMessage({
-        code: '842190',
+        code: '411077',
         header: 'PRG BILLING • KLAIM HADIAH',
         buttonText: 'Salin Kode OTP',
+        rewardText: 'Free 1 Jam',
         ttlMinutes: 5,
       });
-      assert.equal(billingOtpMsg.interactiveMessage?.header?.title, 'PRG BILLING • KLAIM HADIAH');
-      assert.ok(billingOtpMsg.interactiveMessage?.body?.text?.includes('Klaim Hadiah'));
+      assert.equal(billingOtpMsg.interactiveMessage?.header?.title, 'PRG BILLING');
+      assert.equal(
+        billingOtpMsg.interactiveMessage?.body?.text,
+        '*KLAIM HADIAH*\nKode OTP untuk klaim hadiah *Free 1 Jam* Anda adalah: *411077*. Sebutkan kode ini ke kasir PRGBilling.'
+      );
       assert.equal(billingOtpMsg.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name, 'cta_copy');
+      const billingFallbackText = buildOtpTextFallback({
+        code: '411077',
+        header: 'PRG BILLING • KLAIM HADIAH',
+        rewardText: 'Free 1 Jam',
+      });
+      assert.equal(
+        billingFallbackText,
+        '*PRG BILLING*\n\n*KLAIM HADIAH*\nKode OTP untuk klaim hadiah *Free 1 Jam* Anda adalah: *411077*. Sebutkan kode ini ke kasir PRGBilling.\n\n_PRG BOT_'
+      );
 
       const progFailDedupe = new PersistentDedupeStore(testDbPath, true);
       const disconnectedFakeManager = {
