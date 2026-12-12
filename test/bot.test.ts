@@ -259,22 +259,28 @@ test('generateOtpCode produces requested digit length and OtpStore verifies/expi
 
   const progMsg = buildProgressAeroUrlMessage({
     memberName: 'Faiz',
-    hours: 10,
+    hours: 20,
     targetUrl: 'http://localhost:3002',
   });
   const progBtn = progMsg.viewOnceMessage?.message?.interactiveMessage?.nativeFlowMessage?.buttons?.[0];
   assert.equal(progBtn?.name, 'cta_url');
   const progParams = JSON.parse(progBtn?.buttonParamsJson ?? '{}') as Record<string, unknown>;
   assert.equal(progParams.display_text, 'Buka PRG SPIN');
-  assert.equal(progParams.url, 'http://localhost:3002');
-  const progTpl = buildProgressTemplateUrlMessage({ hours: 10, targetUrl: 'http://localhost:3002' });
+  assert.equal(progParams.url, 'https://prgspin.web.id');
+  const progTpl = buildProgressTemplateUrlMessage({ hours: 30, targetUrl: '{APP_URL}/klaim' });
   assert.equal(
     progTpl.templateMessage?.hydratedFourRowTemplate?.hydratedButtons?.[0]?.urlButton?.displayText,
     'Buka PRG SPIN'
   );
-  const progFallback = buildProgressTextFallback({ memberName: 'Faiz', hours: 10, targetUrl: 'http://localhost:3002' });
+  assert.equal(
+    progTpl.templateMessage?.hydratedFourRowTemplate?.hydratedButtons?.[0]?.urlButton?.url,
+    'https://prgspin.web.id'
+  );
+  const progFallback = buildProgressTextFallback({ memberName: 'Faiz', hours: 20, targetUrl: 'http://localhost:3002' });
   assert.ok(progFallback.includes('Progres 10 Jam'));
-  assert.ok(progFallback.includes('http://localhost:3002'));
+  assert.ok(progFallback.includes('mencapai *10 jam*'));
+  assert.ok(!progFallback.includes('20 jam'));
+  assert.ok(progFallback.includes('https://prgspin.web.id'));
   assert.ok(progFallback.endsWith('_PRG BOT_'));
 
   const actStore = new ActivationStore();
@@ -775,7 +781,7 @@ test('HTTP server serves OpenWA-style sessions, chat filters, send-otp, and send
     assert.equal(progressJson.ok, true);
     assert.equal(progressJson.mode, 'progress');
     assert.equal(progressJson.hours, 10);
-    assert.equal(progressJson.targetUrl, 'http://localhost:3002');
+    assert.equal(progressJson.targetUrl, 'https://prgspin.web.id');
     assert.equal(progressJson.delivered, true);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -974,14 +980,18 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       assert.equal(secondSend.status, 429);
       assert.ok(secondSend.headers.get('retry-after'));
 
-      // 6. PRG SPIN production sync: localhost/empty activationUrl -> https://prgspin.web.id/verifikasi?token={token}
+      // 6. PRG SPIN production sync: localhost/{APP_URL}/empty activationUrl & targetUrl -> https://prgspin.web.id
       const prodActRes = resolveActivationTargetUrl('http://localhost:3002/verifikasi?token={token}', 'tok123456789012', '123456', '62812');
       assert.equal(prodActRes.finalUrl, 'https://prgspin.web.id/verifikasi?token=tok123456789012');
+      const prodPlaceholderActRes = resolveActivationTargetUrl('{APP_URL}/verifikasi?token={token}', 'tok123456789012', '123456', '62812');
+      assert.equal(prodPlaceholderActRes.finalUrl, 'https://prgspin.web.id/verifikasi?token=tok123456789012');
       const prodEmptyActRes = resolveActivationTargetUrl('', 'tok123456789012', '123456', '62812');
       assert.equal(prodEmptyActRes.finalUrl, 'https://prgspin.web.id/verifikasi?token=tok123456789012');
-      const prodProgressMsg = buildProgressTextFallback({ memberName: 'Andi', hours: 10 });
+      const prodProgressMsg = buildProgressTextFallback({ memberName: 'Andi', hours: 30, targetUrl: '{APP_URL}' });
       assert.ok(prodProgressMsg.includes('https://prgspin.web.id'));
-      assert.ok(prodProgressMsg.includes('+1 Tiket Spin Gratis'));
+      assert.ok(prodProgressMsg.includes('10 jam'));
+      assert.ok(!prodProgressMsg.includes('30 jam'));
+      assert.ok(prodProgressMsg.includes('1 Tiket Spin Gratis'));
 
       // PRG_BOT_API_KEY / extraEnvKeys works alongside .auth/api-keys.json
       const envKeyStore = new ApiKeyStore(testDbPath, 'file-admin-key', false, ['prg-bot-env-key-999']);
@@ -1047,6 +1057,75 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       progFailDedupe.markSent('prg-bot:progress-10h-kuzuroken');
       assert.equal(progFailDedupe.has('prg-bot:progress-10h-kuzuroken'), true);
       assert.equal(progFailDedupe.has('prg-bot:progress-20h-kuzuroken'), false);
+
+      // 8. In-flight dedupe lock rejects concurrent duplicate POST /api/send-progress synchronously
+      let slowSendCalls = 0;
+      let releaseSlowSend!: () => void;
+      const slowGate = new Promise<void>((resolve) => {
+        releaseSlowSend = resolve;
+      });
+      const concurrentManager = {
+        ...fakeManager,
+        sendProgressNotification: async (input: SendProgressInput): Promise<SendProgressResult> => {
+          slowSendCalls += 1;
+          await slowGate;
+          return {
+            to: input.to,
+            hours: input.hours ?? 10,
+            targetUrl: input.targetUrl ?? 'https://prgspin.web.id',
+            messageId: 'MSG-CONCURRENT-1',
+            delivered: true,
+            deliveryMode: 'aero_url',
+            receiptStatus: 'delivered',
+            publish: {} as SendProgressResult['publish'],
+          };
+        },
+      } as unknown as SessionManager;
+      const concurrentServer = createBotHttpServer(concurrentManager);
+      await new Promise<void>((resolve) => concurrentServer.listen(0, '127.0.0.1', resolve));
+      const concAddr = concurrentServer.address();
+      assert.ok(concAddr && typeof concAddr === 'object');
+      try {
+        const concUrl = `http://127.0.0.1:${concAddr.port}/api/send-progress`;
+        const reqBody = JSON.stringify({
+          phone: '081234567890',
+          hours: 20,
+          memberName: 'kuzuroken',
+          targetUrl: '{APP_URL}',
+          dedupeKey: 'progress-20h-kuzuroken',
+        });
+        const firstPromise = fetch(concUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': 'sec-admin-key-123456' },
+          body: reqBody,
+        });
+        await new Promise((r) => setTimeout(r, 40));
+        const secondRes = await fetch(concUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': 'sec-admin-key-123456' },
+          body: reqBody,
+        });
+        assert.equal(secondRes.status, 200);
+        const secondJson = (await secondRes.json()) as {
+          ok: boolean;
+          skipped?: boolean;
+          reason?: string;
+          hours: number;
+          targetUrl: string;
+        };
+        assert.equal(secondJson.ok, true);
+        assert.equal(secondJson.skipped, true);
+        assert.equal(secondJson.reason, 'duplicate_dedupe_key');
+        assert.equal(secondJson.hours, 10);
+        assert.equal(secondJson.targetUrl, 'https://prgspin.web.id');
+
+        releaseSlowSend();
+        const firstRes = await firstPromise;
+        assert.equal(firstRes.status, 200);
+        assert.equal(slowSendCalls, 1);
+      } finally {
+        await new Promise<void>((resolve) => concurrentServer.close(() => resolve()));
+      }
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

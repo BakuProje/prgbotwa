@@ -491,18 +491,37 @@ export function buildOtpTextFallback(options: OtpMessageOptions): string {
 }
 
 /**
- * Returns true if the supplied URL string points to a localhost / loopback host.
+ * Returns true if the supplied URL string points to localhost, loopback, or contains `{APP_URL}`.
  */
 export function isLocalhostUrl(rawUrl: string | undefined): boolean {
   const trimmed = rawUrl?.trim();
   if (!trimmed) return false;
+  if (/(\{|%7B|\$\{)\s*APP_URL\s*(\}|%7D)/i.test(trimmed)) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
     return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]';
   } catch {
-    return /\b(localhost|127\.0\.0\.1|0\.0\.0\.0)\b/i.test(trimmed);
+    return /\b(localhost|127\.0\.0\.1|0\.0\.0\.0)\b|\{APP_URL\}/i.test(trimmed);
   }
+}
+
+/**
+ * Resolves the public production PRG SPIN URL, rejecting empty, `{APP_URL}`, or localhost URLs.
+ */
+export function resolvePublicPrgSpinUrl(
+  rawUrl?: string,
+  fallbackBase = process.env.PUBLIC_PRG_SPIN_URL || 'https://prgspin.web.id'
+): string {
+  const safeBaseRaw = fallbackBase?.trim() || 'https://prgspin.web.id';
+  const safeBase = isLocalhostUrl(safeBaseRaw) ? 'https://prgspin.web.id' : safeBaseRaw.replace(/\/$/, '');
+  const trimmed = rawUrl?.trim();
+  if (!trimmed || isLocalhostUrl(trimmed)) {
+    return safeBase;
+  }
+  return trimmed;
 }
 
 /**
@@ -514,9 +533,9 @@ export function resolveActivationTargetUrl(
   token: string,
   code: string,
   phone: string,
-  fallbackOrigin = 'https://prgspin.web.id'
+  fallbackOrigin = process.env.PUBLIC_PRG_SPIN_URL || 'https://prgspin.web.id'
 ): { readonly finalUrl: string; readonly redirectBase: string | null } {
-  const cleanOrigin = (fallbackOrigin?.trim() || 'https://prgspin.web.id').replace(/\/$/, '');
+  const cleanOrigin = resolvePublicPrgSpinUrl(undefined, fallbackOrigin);
   const trimmed = baseOrTemplate?.trim();
   if (!trimmed || isLocalhostUrl(trimmed)) {
     const defaultTemplate = `${cleanOrigin}/verifikasi?token={token}`;
@@ -707,27 +726,24 @@ export function resolveProgressContent(options: ProgressNotificationOptions): {
     ?.replace(/\s*[•·|-]?\s*Jangan bagikan kode ini\.?/gi, '')
     .trim();
   const footerText = cleanedFooter || botName;
-  const hours =
+  const rawHours =
     typeof options.hours === 'number' && Number.isFinite(options.hours) && options.hours > 0
-      ? Math.round(options.hours * 10) / 10
+      ? options.hours
       : 10;
+  const hours = Math.min(10, Math.round(rawHours * 10) / 10);
   const memberLabel = options.memberName?.trim() || 'Member PRG SPIN';
-  const targetUrl = options.targetUrl?.trim() || 'https://prgspin.web.id';
+  const targetUrl = resolvePublicPrgSpinUrl(options.targetUrl);
   const rawBtn = options.buttonText?.trim();
   const buttonText =
     !rawBtn || rawBtn === 'SALIN KODE' || rawBtn === 'Salin Kode' || rawBtn === 'AKTIVASI AKUN'
       ? 'Buka PRG SPIN'
       : rawBtn;
-  const effectiveReward =
-    options.rewardText?.trim() || (hours >= 10 ? '+1 Tiket Spin Gratis' : '');
-  const rewardLine = effectiveReward
-    ? `\nHadiah/Bonus: *${effectiveReward}*\n`
-    : '\n';
+  const effectiveReward = options.rewardText?.trim() || '1 Tiket Spin Gratis';
 
   const defaultBody = [
     `*Notifikasi Progres ${hours} Jam*`,
-    `Halo *${memberLabel}*,`,
-    `Selamat! Total jam bermain Anda telah mencapai *${hours} Jam* di *PRG SPIN*.${rewardLine}`,
+    `Selamat *${memberLabel}*! Progres bermain Anda di *PRG SPIN* telah mencapai *${hours} jam*. Anda berhak mendapatkan *${effectiveReward}*!`,
+    ``,
     `Tekan tombol *${buttonText}* di bawah untuk langsung masuk ke website *PRG SPIN*.`,
   ].join('\n');
 

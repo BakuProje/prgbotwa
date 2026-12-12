@@ -10,7 +10,7 @@ import {
 } from '../wa/api-keys';
 import type { ChatListFilter, ChatScope } from '../wa/client';
 import { normalizePhoneToJid } from '../wa/jid';
-import { isLocalhostUrl, type VerificationSendMode } from '../wa/otp';
+import { isLocalhostUrl, resolvePublicPrgSpinUrl, type VerificationSendMode } from '../wa/otp';
 import type { SessionManager } from '../wa/session-manager';
 import { renderDashboardHtml } from './dashboard';
 import {
@@ -385,6 +385,7 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
   const logoPng = loadAssetBuffer('prg-logo.png');
   const faviconPng = loadAssetBuffer('prg-favicon.png') ?? logoPng;
   const allowedOrigins = manager.config.allowedOrigins ?? [];
+  const inFlightDedupeKeys = new Set<string>();
   const secCfg = manager.config.security;
   const limiter = new RequestSecurityLimiter({
     enabled: !options.disableRateLimit,
@@ -883,51 +884,108 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
         assertChatAllowed(manager, authKey, to);
         const sessionId = resolveAllowedSession(manager, authKey, pickString(body, 'session', 'sessionId'));
         const rawTargetUrl = pickString(body, 'targetUrl', 'websiteUrl', 'url', 'redirectUrl');
-        const defaultAppUrl = (manager.config.appUrl || manager.config.defaultPrgSpinUrl || 'https://prgspin.web.id').replace(/\/$/, '');
-        const targetUrl = rawTargetUrl
-          ? validateAllowedHttpUrl(rawTargetUrl, 'targetUrl', allowedOrigins)
-          : defaultAppUrl;
+        const publicBaseUrl = resolvePublicPrgSpinUrl(
+          undefined,
+          manager.config.publicPrgSpinUrl || manager.config.appUrl || 'https://prgspin.web.id'
+        );
+        const targetUrl =
+          !rawTargetUrl || isLocalhostUrl(rawTargetUrl)
+            ? publicBaseUrl
+            : validateAllowedHttpUrl(rawTargetUrl, 'targetUrl', allowedOrigins)!;
         const dedupeKey = sanitizeBoundedText(
           pickString(body, 'dedupeKey', 'milestoneKey', 'idempotencyKey'),
           'dedupeKey',
           TEXT_FIELD_LIMITS.dedupeKey
         );
-        const result = await manager.sendProgressNotification(
-          {
-            to: normalizedJid,
-            memberName: sanitizeBoundedText(pickString(body, 'memberName', 'name', 'username', 'nama'), 'memberName', TEXT_FIELD_LIMITS.memberName),
-            hours: pickPositiveNumber(body, 'hours', 'progressHours', 'targetHours', 'jam'),
-            rewardText: sanitizeBoundedText(pickString(body, 'rewardText', 'reward', 'bonus'), 'rewardText', TEXT_FIELD_LIMITS.rewardText),
-            targetUrl,
-            header: sanitizeBoundedText(pickString(body, 'header', 'title'), 'header', TEXT_FIELD_LIMITS.header),
-            body: sanitizeBoundedText(pickString(body, 'body', 'message', 'text'), 'body', TEXT_FIELD_LIMITS.body),
-            footer: sanitizeBoundedText(pickString(body, 'footer'), 'footer', TEXT_FIELD_LIMITS.footer),
-            buttonText: sanitizeBoundedText(pickString(body, 'buttonText', 'button_text', 'urlButtonText', 'label'), 'buttonText', TEXT_FIELD_LIMITS.buttonText),
-            allowLinkFallback: body.allowLinkFallback !== false,
-            dedupeKey,
-          },
-          sessionId
-        );
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            botName: manager.config.botName,
-            mode: 'progress',
-            to: result.to,
-            hours: result.hours,
-            targetUrl: result.targetUrl,
-            messageId: result.messageId,
-            delivered: result.delivered,
-            deliveryMode: result.deliveryMode,
-            receiptStatus: result.receiptStatus,
-            attempts: result.attempts ?? [],
-            skippedDuplicate: result.skippedDuplicate ?? false,
-          },
-          cors.headers
-        );
-        return;
+        const rawHours = pickPositiveNumber(body, 'hours', 'progressHours', 'targetHours', 'jam') ?? 10;
+        const cycleHours = Math.min(10, Math.round(rawHours * 10) / 10);
+        const inFlightScopeKey = dedupeKey ? `${sessionId ?? 'default'}:${dedupeKey}` : '';
+        if (inFlightScopeKey && inFlightDedupeKeys.has(inFlightScopeKey)) {
+          sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              skipped: true,
+              skippedDuplicate: true,
+              reason: 'duplicate_dedupe_key',
+              botName: manager.config.botName,
+              mode: 'progress',
+              to: normalizedJid,
+              hours: cycleHours,
+              targetUrl,
+            },
+            cors.headers
+          );
+          return;
+        }
+        if (inFlightScopeKey) {
+          inFlightDedupeKeys.add(inFlightScopeKey);
+        }
+        try {
+          const result = await manager.sendProgressNotification(
+            {
+              to: normalizedJid,
+              memberName: sanitizeBoundedText(pickString(body, 'memberName', 'name', 'username', 'nama'), 'memberName', TEXT_FIELD_LIMITS.memberName),
+              hours: cycleHours,
+              rewardText: sanitizeBoundedText(pickString(body, 'rewardText', 'reward', 'bonus'), 'rewardText', TEXT_FIELD_LIMITS.rewardText),
+              targetUrl,
+              header: sanitizeBoundedText(pickString(body, 'header', 'title'), 'header', TEXT_FIELD_LIMITS.header),
+              body: sanitizeBoundedText(pickString(body, 'body', 'message', 'text'), 'body', TEXT_FIELD_LIMITS.body),
+              footer: sanitizeBoundedText(pickString(body, 'footer'), 'footer', TEXT_FIELD_LIMITS.footer),
+              buttonText: sanitizeBoundedText(pickString(body, 'buttonText', 'button_text', 'urlButtonText', 'label'), 'buttonText', TEXT_FIELD_LIMITS.buttonText),
+              allowLinkFallback: body.allowLinkFallback !== false,
+              dedupeKey,
+            },
+            sessionId
+          );
+          if (result.skipped || result.skippedDuplicate) {
+            sendJson(
+              res,
+              200,
+              {
+                ok: true,
+                skipped: true,
+                skippedDuplicate: true,
+                reason: result.reason ?? 'duplicate_dedupe_key',
+                botName: manager.config.botName,
+                mode: 'progress',
+                to: result.to,
+                hours: result.hours,
+                targetUrl: result.targetUrl,
+                messageId: result.messageId,
+                delivered: result.delivered,
+              },
+              cors.headers
+            );
+            return;
+          }
+          sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              skipped: false,
+              botName: manager.config.botName,
+              mode: 'progress',
+              to: result.to,
+              hours: result.hours,
+              targetUrl: result.targetUrl,
+              messageId: result.messageId,
+              delivered: result.delivered,
+              deliveryMode: result.deliveryMode,
+              receiptStatus: result.receiptStatus,
+              attempts: result.attempts ?? [],
+              skippedDuplicate: false,
+            },
+            cors.headers
+          );
+          return;
+        } finally {
+          if (inFlightScopeKey) {
+            inFlightDedupeKeys.delete(inFlightScopeKey);
+          }
+        }
       }
 
       if (method === 'POST' && (pathname === '/api/send-otp' || pathname === '/api/send-activation')) {
@@ -945,7 +1003,10 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
           pickString(body, 'mode', 'type', 'verificationMode'),
           pathname === '/api/send-activation' ? 'activation' : 'otp'
         );
-        const defaultAppUrl = (manager.config.appUrl || manager.config.defaultPrgSpinUrl || 'https://prgspin.web.id').replace(/\/$/, '');
+        const defaultAppUrl = resolvePublicPrgSpinUrl(
+          undefined,
+          manager.config.publicPrgSpinUrl || manager.config.appUrl || 'https://prgspin.web.id'
+        );
         const rawActivationUrl = pickString(body, 'activationUrl', 'verifyUrl', 'redirectUrl', 'url');
         const resolvedActivationUrl =
           mode === 'activation' && (!rawActivationUrl || isLocalhostUrl(rawActivationUrl))
@@ -1020,7 +1081,10 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
         assertChatAllowed(manager, authKey, to);
         const sessionId = resolveAllowedSession(manager, authKey, pickString(body, 'session', 'sessionId'));
         const mode = parseSendMode(pickString(body, 'mode', 'type', 'verificationMode'), 'otp');
-        const defaultAppUrl = (manager.config.appUrl || manager.config.defaultPrgSpinUrl || 'https://prgspin.web.id').replace(/\/$/, '');
+        const defaultAppUrl = resolvePublicPrgSpinUrl(
+          undefined,
+          manager.config.publicPrgSpinUrl || manager.config.appUrl || 'https://prgspin.web.id'
+        );
         const rawActivationUrl = pickString(body, 'activationUrl', 'verifyUrl', 'redirectUrl', 'url');
         const resolvedActivationUrl =
           mode === 'activation' && (!rawActivationUrl || isLocalhostUrl(rawActivationUrl))

@@ -49,6 +49,7 @@ import {
   OtpStore,
   resolveActivationTargetUrl,
   resolveOtpAutoFillUrl,
+  resolvePublicPrgSpinUrl,
   type ActivationVerifyResult,
   type OtpVerifyResult,
   type VerificationSendMode,
@@ -220,7 +221,9 @@ export interface SendProgressResult {
   readonly deliveryMode: OtpDeliveryMode;
   readonly receiptStatus: WaReceiptStatus | null;
   readonly attempts?: readonly OtpAttemptDiagnostic[];
+  readonly skipped?: boolean;
   readonly skippedDuplicate?: boolean;
+  readonly reason?: string;
 }
 
 export interface SendOtpResult {
@@ -286,6 +289,7 @@ export class PrgWaBot {
   private readonly chatUpdateListeners = new Set<(event: ChatUpdateEvent) => void>();
   private lastOtpDiagnostics: LastOtpDiagnostics | null = null;
   private readonly progressDedupe: PersistentDedupeStore;
+  private readonly inFlightDedupeKeys = new Set<string>();
   private readonly pendingWireOverrides = new Map<string, { readonly nativeFlowName: string; readonly stripViewOnceMeta: boolean }>();
 
   private stoppedManually = false;
@@ -1007,19 +1011,20 @@ export class PrgWaBot {
       readonly useBotNode: boolean;
       readonly wireOverride?: { readonly nativeFlowName: string; readonly stripViewOnceMeta: boolean };
     }>,
-    quote?: WaIncomingMessageEvent
+    options?: { readonly quote?: WaIncomingMessageEvent; readonly stopOnAckAccepted?: boolean }
   ): Promise<{
     readonly deliveredAttempt: {
       readonly mode: Exclude<OtpDeliveryMode, 'text_fallback' | 'activation_link'>;
       readonly publish: WaMessagePublishResult;
       readonly payload: Proto.IMessage;
-      readonly receiptStatus: WaReceiptStatus;
+      readonly receiptStatus: WaReceiptStatus | null;
     } | null;
     readonly lastPublish: WaMessagePublishResult | null;
     readonly diagnostics: OtpAttemptDiagnostic[];
   }> {
     const diagnostics: OtpAttemptDiagnostic[] = [];
     let lastPublish: WaMessagePublishResult | null = null;
+    const quote = options?.quote;
 
     for (const attempt of attempts) {
       const stanzaId = attempt.wireOverride
@@ -1081,7 +1086,7 @@ export class PrgWaBot {
         receiptStatus,
       });
 
-      if (receiptStatus) {
+      if (receiptStatus || options?.stopOnAckAccepted) {
         await this.recordOutgoingMailbox(jid, publish.id, attempt.payload);
         return {
           deliveredAttempt: {
@@ -1250,7 +1255,7 @@ export class PrgWaBot {
         client,
         jid,
         activationAttempts,
-        input.quote
+        { quote: input.quote }
       );
 
       if (deliveredAttempt) {
@@ -1379,7 +1384,7 @@ export class PrgWaBot {
       client,
       jid,
       otpAttempts,
-      input.quote
+      { quote: input.quote }
     );
 
     if (deliveredAttempt) {
@@ -1441,22 +1446,19 @@ export class PrgWaBot {
 
   async sendProgressNotification(input: SendProgressInput): Promise<SendProgressResult> {
     const jid = normalizePhoneToJid(input.to, this.config.defaultCountryCode);
-    const hours =
+    const rawHours =
       typeof input.hours === 'number' && Number.isFinite(input.hours) && input.hours > 0
-        ? Math.round(input.hours * 10) / 10
+        ? input.hours
         : 10;
-    const targetUrl = input.targetUrl?.trim() || this.config.appUrl || this.config.defaultPrgSpinUrl || 'https://prgspin.web.id';
+    const hours = Math.min(10, Math.round(rawHours * 10) / 10);
+    const targetUrl = resolvePublicPrgSpinUrl(
+      input.targetUrl,
+      this.config.publicPrgSpinUrl || this.config.appUrl || 'https://prgspin.web.id'
+    );
 
     const dedupe = input.dedupeKey?.trim();
-    const hasHoursScopedMarker = dedupe
-      ? new RegExp(`(^|[-_:])${hours}h?($|[-_:])`, 'i').test(dedupe)
-      : false;
-    const scopedDedupe = dedupe
-      ? hasHoursScopedMarker
-        ? `${this.sessionId}:${dedupe}`
-        : `${this.sessionId}:h${hours}:${dedupe}`
-      : '';
-    if (scopedDedupe && this.progressDedupe.has(scopedDedupe)) {
+    const scopedDedupe = dedupe ? `${this.sessionId}:${dedupe}` : '';
+    if (scopedDedupe && (this.progressDedupe.has(scopedDedupe) || this.inFlightDedupeKeys.has(scopedDedupe))) {
       return {
         to: jid,
         hours,
@@ -1466,146 +1468,159 @@ export class PrgWaBot {
         delivered: true,
         deliveryMode: 'aero_url',
         receiptStatus: 'delivered',
+        skipped: true,
         skippedDuplicate: true,
+        reason: 'duplicate_dedupe_key',
       };
     }
 
-    const client = this.ensureConnected();
-    const progressOpts = {
-      botName: this.config.botName,
-      header: input.header,
-      body: input.body,
-      footer: input.footer,
-      buttonText: input.buttonText,
-      memberName: input.memberName,
-      hours,
-      rewardText: input.rewardText,
-      targetUrl,
-    };
+    if (scopedDedupe) {
+      this.inFlightDedupeKeys.add(scopedDedupe);
+    }
 
-    const progressAttempts = [
-      { mode: 'aero_url' as const, payload: buildProgressAeroUrlMessage(progressOpts), useBotNode: false },
-      {
-        mode: 'aero_url_wire' as const,
-        payload: buildProgressAeroUrlMessage(progressOpts),
-        useBotNode: false,
-        wireOverride: { nativeFlowName: 'cta_url', stripViewOnceMeta: true },
-      },
-      {
-        mode: 'template_activation_url' as const,
-        payload: buildProgressTemplateUrlMessage(progressOpts),
-        useBotNode: false,
-      },
-    ];
+    try {
+      const client = this.ensureConnected();
+      const progressOpts = {
+        botName: this.config.botName,
+        header: input.header,
+        body: input.body,
+        footer: input.footer,
+        buttonText: input.buttonText,
+        memberName: input.memberName,
+        hours,
+        rewardText: input.rewardText,
+        targetUrl,
+      };
 
-    if (isGroupJid(jid)) {
-      const publish = await client.message.send(jid, progressAttempts[0].payload);
-      const groupAckError =
-        typeof publish.ack?.error === 'number' && publish.ack.error !== 0 ? publish.ack.error : null;
-      await this.recordOutgoingMailbox(jid, publish.id, progressAttempts[0].payload);
-      if (groupAckError === null && scopedDedupe) {
-        this.progressDedupe.markSent(scopedDedupe);
+      const progressAttempts = [
+        { mode: 'aero_url' as const, payload: buildProgressAeroUrlMessage(progressOpts), useBotNode: false },
+        {
+          mode: 'aero_url_wire' as const,
+          payload: buildProgressAeroUrlMessage(progressOpts),
+          useBotNode: false,
+          wireOverride: { nativeFlowName: 'cta_url', stripViewOnceMeta: true },
+        },
+        {
+          mode: 'template_activation_url' as const,
+          payload: buildProgressTemplateUrlMessage(progressOpts),
+          useBotNode: false,
+        },
+      ];
+
+      if (isGroupJid(jid)) {
+        const publish = await client.message.send(jid, progressAttempts[0].payload);
+        const groupAckError =
+          typeof publish.ack?.error === 'number' && publish.ack.error !== 0 ? publish.ack.error : null;
+        await this.recordOutgoingMailbox(jid, publish.id, progressAttempts[0].payload);
+        if (groupAckError === null && scopedDedupe) {
+          this.progressDedupe.markSent(scopedDedupe);
+        }
+        return {
+          to: jid,
+          hours,
+          targetUrl,
+          messageId: publish.id,
+          publish,
+          delivered: groupAckError === null,
+          deliveryMode: 'aero_url',
+          receiptStatus: null,
+        };
       }
+
+      const { deliveredAttempt, lastPublish, diagnostics } = await this.tryInteractiveAttempts(
+        client,
+        jid,
+        progressAttempts,
+        { stopOnAckAccepted: true }
+      );
+      if (deliveredAttempt) {
+        if (scopedDedupe) this.progressDedupe.markSent(scopedDedupe);
+        this.lastOtpDiagnostics = {
+          at: Date.now(),
+          to: jid,
+          deliveryMode: deliveredAttempt.mode,
+          delivered: true,
+          attempts: diagnostics,
+        };
+        return {
+          to: jid,
+          hours,
+          targetUrl,
+          messageId: deliveredAttempt.publish.id,
+          publish: deliveredAttempt.publish,
+          delivered: true,
+          deliveryMode: deliveredAttempt.mode,
+          receiptStatus: deliveredAttempt.receiptStatus,
+          attempts: diagnostics,
+        };
+      }
+
+      if (input.allowLinkFallback !== false) {
+        const fallbackText = buildProgressTextFallback(progressOpts);
+        const fallbackPublish = await client.message.send(jid, fallbackText);
+        const fallbackReceipt = await this.waitForDeliveryReceipt(fallbackPublish.id, 2600);
+        const fallbackAckError =
+          typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0
+            ? fallbackPublish.ack.error
+            : null;
+        await this.recordOutgoingMailbox(jid, fallbackPublish.id, { conversation: fallbackText });
+        diagnostics.push({
+          mode: 'text_fallback',
+          messageId: fallbackPublish.id,
+          ackError: fallbackAckError,
+          ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
+          receiptStatus: fallbackReceipt,
+        });
+        if (fallbackAckError === null && scopedDedupe) {
+          this.progressDedupe.markSent(scopedDedupe);
+        }
+        this.lastOtpDiagnostics = {
+          at: Date.now(),
+          to: jid,
+          deliveryMode: 'text_fallback',
+          delivered: fallbackAckError === null && Boolean(fallbackReceipt),
+          attempts: diagnostics,
+        };
+        if (fallbackAckError !== null) {
+          throw new Error(`WhatsApp belum terhubung atau menolak pengiriman pesan (ack error=${fallbackAckError}).`);
+        }
+        return {
+          to: jid,
+          hours,
+          targetUrl,
+          messageId: fallbackPublish.id,
+          publish: fallbackPublish,
+          delivered: Boolean(fallbackReceipt),
+          deliveryMode: 'text_fallback',
+          receiptStatus: fallbackReceipt,
+          attempts: diagnostics,
+        };
+      }
+
+      const lastDiag = diagnostics[diagnostics.length - 1];
+      this.lastOtpDiagnostics = {
+        at: Date.now(),
+        to: jid,
+        deliveryMode: lastDiag?.mode ?? 'aero_url',
+        delivered: false,
+        attempts: diagnostics,
+      };
       return {
         to: jid,
         hours,
         targetUrl,
-        messageId: publish.id,
-        publish,
-        delivered: groupAckError === null,
-        deliveryMode: 'aero_url',
+        messageId: lastDiag?.messageId ?? 'blocked',
+        publish: lastPublish ?? ({ id: lastDiag?.messageId ?? 'blocked' } as WaMessagePublishResult),
+        delivered: false,
+        deliveryMode: lastDiag?.mode ?? 'aero_url',
         receiptStatus: null,
-      };
-    }
-
-    const { deliveredAttempt, lastPublish, diagnostics } = await this.tryInteractiveAttempts(
-      client,
-      jid,
-      progressAttempts
-    );
-    if (deliveredAttempt) {
-      if (scopedDedupe) this.progressDedupe.markSent(scopedDedupe);
-      this.lastOtpDiagnostics = {
-        at: Date.now(),
-        to: jid,
-        deliveryMode: deliveredAttempt.mode,
-        delivered: true,
         attempts: diagnostics,
       };
-      return {
-        to: jid,
-        hours,
-        targetUrl,
-        messageId: deliveredAttempt.publish.id,
-        publish: deliveredAttempt.publish,
-        delivered: true,
-        deliveryMode: deliveredAttempt.mode,
-        receiptStatus: deliveredAttempt.receiptStatus,
-        attempts: diagnostics,
-      };
-    }
-
-    if (input.allowLinkFallback !== false) {
-      const fallbackText = buildProgressTextFallback(progressOpts);
-      const fallbackPublish = await client.message.send(jid, fallbackText);
-      const fallbackReceipt = await this.waitForDeliveryReceipt(fallbackPublish.id, 2600);
-      const fallbackAckError =
-        typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0
-          ? fallbackPublish.ack.error
-          : null;
-      await this.recordOutgoingMailbox(jid, fallbackPublish.id, { conversation: fallbackText });
-      diagnostics.push({
-        mode: 'text_fallback',
-        messageId: fallbackPublish.id,
-        ackError: fallbackAckError,
-        ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
-        receiptStatus: fallbackReceipt,
-      });
-      if (fallbackAckError === null && scopedDedupe) {
-        this.progressDedupe.markSent(scopedDedupe);
+    } finally {
+      if (scopedDedupe) {
+        this.inFlightDedupeKeys.delete(scopedDedupe);
       }
-      this.lastOtpDiagnostics = {
-        at: Date.now(),
-        to: jid,
-        deliveryMode: 'text_fallback',
-        delivered: fallbackAckError === null && Boolean(fallbackReceipt),
-        attempts: diagnostics,
-      };
-      if (fallbackAckError !== null) {
-        throw new Error(`WhatsApp belum terhubung atau menolak pengiriman pesan (ack error=${fallbackAckError}).`);
-      }
-      return {
-        to: jid,
-        hours,
-        targetUrl,
-        messageId: fallbackPublish.id,
-        publish: fallbackPublish,
-        delivered: Boolean(fallbackReceipt),
-        deliveryMode: 'text_fallback',
-        receiptStatus: fallbackReceipt,
-        attempts: diagnostics,
-      };
     }
-
-    const lastDiag = diagnostics[diagnostics.length - 1];
-    this.lastOtpDiagnostics = {
-      at: Date.now(),
-      to: jid,
-      deliveryMode: lastDiag?.mode ?? 'aero_url',
-      delivered: false,
-      attempts: diagnostics,
-    };
-    return {
-      to: jid,
-      hours,
-      targetUrl,
-      messageId: lastDiag?.messageId ?? 'blocked',
-      publish: lastPublish ?? ({ id: lastDiag?.messageId ?? 'blocked' } as WaMessagePublishResult),
-      delivered: false,
-      deliveryMode: lastDiag?.mode ?? 'aero_url',
-      receiptStatus: null,
-      attempts: diagnostics,
-    };
   }
 
   async requestAndSendOtp(input: Omit<SendOtpInput, 'code'> & { readonly code?: string }): Promise<SendOtpResult & { readonly expiresAt: number }> {

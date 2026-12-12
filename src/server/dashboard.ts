@@ -3790,8 +3790,9 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
       if (msgTestType === 'progress') {
         const progBtnLabel = document.getElementById('buttonInput').value.trim() || 'BUKA PRG SPIN';
         const progName = document.getElementById('memberNameInput').value.trim() || 'Member PRG SPIN';
-        const progHours = document.getElementById('progressHoursInput').value.trim() || '10';
-        const progUrl = document.getElementById('progressUrlInput').value.trim() || 'https://prgspin.web.id';
+        const progHours = String(Math.min(10, Number(document.getElementById('progressHoursInput').value.trim()) || 10));
+        const progUrlRaw = document.getElementById('progressUrlInput').value.trim();
+        const progUrl = (!progUrlRaw || /localhost|127\.0\.0\.1|\{APP_URL\}/i.test(progUrlRaw)) ? 'https://prgspin.web.id' : progUrlRaw;
         hdrEl.style.display = 'block';
         ftrEl.style.display = 'block';
         btnEl.style.display = 'block';
@@ -3802,9 +3803,7 @@ export function renderDashboardHtml(botName: string, requireApiKey: boolean): st
           ? customBody.replaceAll('{name}', progName).replaceAll('{hours}', progHours).replaceAll('{url}', progUrl)
           : [
               '*Notifikasi Progres ' + progHours + ' Jam*',
-              'Halo *' + progName + '*,',
-              'Selamat! Progres bermain Anda telah mencapai *' + progHours + ' jam* di *PRG SPIN*.',
-              'Hadiah/Bonus: *+1 Tiket Spin Gratis*',
+              'Selamat *' + progName + '*! Progres bermain Anda di *PRG SPIN* telah mencapai *' + progHours + ' jam*. Anda berhak mendapatkan *1 Tiket Spin Gratis*!',
               '',
               'Tekan tombol *' + progBtnLabel + '* di bawah untuk langsung masuk ke website *PRG SPIN*.'
             ].join('\\n');

@@ -79,6 +79,7 @@ export interface AppConfig {
   readonly apiKey: string;
   readonly extraApiKeys: readonly string[];
   readonly appUrl: string;
+  readonly publicPrgSpinUrl: string;
   readonly allowedOrigins: readonly string[];
   readonly pairingMode: PairingModeConfig;
   readonly pairingPhone: string;
@@ -94,11 +95,16 @@ export interface AppConfig {
 }
 
 const resolvedPort = parsePositiveInt(process.env.PORT, 3000);
-const resolvedPrgSpinUrl =
+const rawConfiguredAppUrl =
+  process.env.PUBLIC_PRG_SPIN_URL?.trim() ||
   process.env.APP_URL?.trim() ||
   process.env.PRG_SPIN_URL?.trim() ||
   process.env.DEFAULT_PRG_SPIN_URL?.trim() ||
   'https://prgspin.web.id';
+const resolvedPrgSpinUrl =
+  /localhost|127\.0\.0\.1|0\.0\.0\.0|\{APP_URL\}/i.test(rawConfiguredAppUrl)
+    ? 'https://prgspin.web.id'
+    : rawConfiguredAppUrl.replace(/\/$/, '');
 const resolvedApiKeys = Array.from(
   new Set(
     [process.env.PRG_BOT_API_KEY?.trim() || '', process.env.API_KEY?.trim() || ''].filter(Boolean)
@@ -113,7 +119,8 @@ export const config: AppConfig = {
   port: resolvedPort,
   apiKey: resolvedApiKeys[0] ?? '',
   extraApiKeys: resolvedApiKeys,
-  appUrl: resolvedPrgSpinUrl.replace(/\/$/, ''),
+  appUrl: resolvedPrgSpinUrl,
+  publicPrgSpinUrl: resolvedPrgSpinUrl,
   allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS, [
     'https://prgspin.web.id',
     'https://www.prgspin.web.id',
