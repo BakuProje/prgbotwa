@@ -8,18 +8,18 @@ export type AeroButtonInput =
   | { readonly type: 'url'; readonly text: string; readonly url: string }
   | { readonly type: 'reply'; readonly text: string; readonly id: string }
   | {
-      readonly type: 'list';
-      readonly text: string;
-      readonly sections: ReadonlyArray<{
+    readonly type: 'list';
+    readonly text: string;
+    readonly sections: ReadonlyArray<{
+      readonly title: string;
+      readonly rows: ReadonlyArray<{
+        readonly header?: string;
         readonly title: string;
-        readonly rows: ReadonlyArray<{
-          readonly header?: string;
-          readonly title: string;
-          readonly description?: string;
-          readonly id: string;
-        }>;
+        readonly description?: string;
+        readonly id: string;
       }>;
-    };
+    }>;
+  };
 
 export interface OtpMessageOptions {
   readonly code: string;
@@ -94,19 +94,20 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
   const rewardLabel = options.rewardText?.trim() || 'Free 1 Jam';
   const defaultBody = isClaimOrBilling
     ? [
-        `Kode OTP untuk klaim hadiah *${rewardLabel}* Anda:`,
-        `*${code}*`,
-        `Sebutkan kode ini ke kasir *PRG BILLING*.`,
-      ].join('\n')
+      `Kode OTP untuk klaim hadiah *${rewardLabel}* Anda:`,
+      `*${code}*`,
+      ``,
+      `Sebutkan kode ini ke kasir *PRG BILLING*.`,
+    ].join('\n')
     : [
-        `*Kode Verifikasi Pendaftaran*`,
-        `Terima kasih telah mendaftar di layanan *PRG SPIN*.`,
-        ``,
-        `Kode Verifikasi (OTP) Anda:`,
-        `*${code}*`,
-        ``,
-        `Silakan masukkan ${code.length} digit kode di atas pada halaman verifikasi untuk mengaktifkan akun Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
-      ].join('\n');
+      `*Kode Verifikasi Pendaftaran*`,
+      `Terima kasih telah mendaftar di layanan *PRG SPIN*.`,
+      ``,
+      `Kode Verifikasi (OTP) Anda:`,
+      `*${code}*`,
+      ``,
+      `Silakan masukkan ${code.length} digit kode di atas pada halaman verifikasi untuk mengaktifkan akun Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
+    ].join('\n');
 
   let bodyText: string;
   const customBody = options.body?.trim();
@@ -330,9 +331,9 @@ function resolveOtpUrlButtonData(options: OtpMessageOptions): {
   const finalBody = options.body?.trim()
     ? bodyText
     : bodyText.replace(
-        /Tekan tombol \*Salin Kode(?: OTP)?\* di bawah untuk menyalin kode secara otomatis\.?/i,
-        `Tekan tombol *${buttonText}* di bawah untuk menyalin kode secara otomatis & masuk ke halaman verifikasi.`
-      );
+      /Tekan tombol \*Salin Kode(?: OTP)?\* di bawah untuk menyalin kode secara otomatis\.?/i,
+      `Tekan tombol *${buttonText}* di bawah untuk menyalin kode secara otomatis & masuk ke halaman verifikasi.`
+    );
   return { headerTitle, bodyText: finalBody, footerText, buttonText, targetUrl };
 }
 
@@ -596,10 +597,10 @@ export function resolveActivationButtonContent(options: OtpMessageOptions): {
 
   const bodyText = options.body?.trim()
     ? options.body
-        .trim()
-        .replaceAll('{url}', activationUrl)
-        .replaceAll('{token}', token)
-        .replaceAll('{code}', code)
+      .trim()
+      .replaceAll('{url}', activationUrl)
+      .replaceAll('{token}', token)
+      .replaceAll('{code}', code)
     : defaultBody;
 
   return { headerTitle, bodyText, footerText, buttonText, token, activationUrl };
@@ -682,10 +683,10 @@ export function buildActivationTextMessage(options: OtpMessageOptions): string {
 
   const bodyText = options.body?.trim()
     ? options.body
-        .trim()
-        .replaceAll('{url}', activationUrl)
-        .replaceAll('{token}', token)
-        .replaceAll('{code}', code)
+      .trim()
+      .replaceAll('{url}', activationUrl)
+      .replaceAll('{token}', token)
+      .replaceAll('{code}', code)
     : defaultBody;
 
   return [`*${headerTitle}*`, '', bodyText, '', `_${footerText}_`].join('\n');
@@ -746,10 +747,10 @@ export function resolveProgressContent(options: ProgressNotificationOptions): {
 
   const bodyText = options.body?.trim()
     ? options.body
-        .trim()
-        .replaceAll('{hours}', String(hours))
-        .replaceAll('{name}', memberLabel)
-        .replaceAll('{url}', targetUrl)
+      .trim()
+      .replaceAll('{hours}', String(hours))
+      .replaceAll('{name}', memberLabel)
+      .replaceAll('{url}', targetUrl)
     : defaultBody;
 
   return { headerTitle, bodyText, footerText, buttonText, targetUrl, hours, memberLabel };
