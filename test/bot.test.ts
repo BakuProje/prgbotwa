@@ -611,6 +611,20 @@ test('HTTP server serves OpenWA-style sessions, chat filters, send-otp, and send
     assert.equal(otpJson.to, '628123456789@s.whatsapp.net');
     assert.equal(sentOtps.length, 1);
 
+    const textOtpRes = await fetch(`${baseUrl}/api/send-otp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': 'secret-key',
+      },
+      body: JSON.stringify({ phone: '08123456789', code: '998877', mode: 'text' }),
+    });
+    assert.equal(textOtpRes.status, 200);
+    const textOtpJson = (await textOtpRes.json()) as Record<string, unknown>;
+    assert.equal(textOtpJson.mode, 'text');
+    assert.equal(textOtpJson.deliveryMode, 'text');
+    assert.equal(sentOtps[sentOtps.length - 1]?.mode, 'text');
+
     const openWaRes = await fetch(`${baseUrl}/api/sendText`, {
       method: 'POST',
       headers: {
@@ -622,8 +636,8 @@ test('HTTP server serves OpenWA-style sessions, chat filters, send-otp, and send
       }),
     });
     assert.equal(openWaRes.status, 200);
-    assert.equal(sentOtps.length, 2);
-    assert.equal(sentOtps[1]?.code, '778899');
+    assert.equal(sentOtps.length, 3);
+    assert.equal(sentOtps[2]?.code, '778899');
     assert.equal(sentTexts.length, 0);
 
     // One-click activation link + verify endpoint + public /activate page
@@ -1026,6 +1040,9 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       const progFailDedupe = new PersistentDedupeStore(testDbPath, true);
       const disconnectedFakeManager = {
         ...fakeManager,
+        sendOtp: async () => {
+          throw new Error('PRG BOT (prg-bot) belum terhubung ke WhatsApp (status: close).');
+        },
         sendProgressNotification: async () => {
           throw new Error('PRG BOT (prg-bot) belum terhubung ke WhatsApp (status: close).');
         },
@@ -1049,6 +1066,13 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
         });
         assert.equal(discRes.status, 503);
         assert.equal(progFailDedupe.has('prg-bot:progress-10h-kuzuroken'), false);
+
+        const discOtpRes = await fetch(`http://127.0.0.1:${discAddr.port}/api/send-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': 'sec-admin-key-123456' },
+          body: JSON.stringify({ phone: '081234567890', code: '654321', mode: 'text' }),
+        });
+        assert.equal(discOtpRes.status, 503);
       } finally {
         await new Promise<void>((resolve) => disconnectedServer.close(() => resolve()));
       }
@@ -1123,6 +1147,41 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
         const firstRes = await firstPromise;
         assert.equal(firstRes.status, 200);
         assert.equal(slowSendCalls, 1);
+
+        // 9. PrgWaBot.sendOtp sends fast plain WhatsApp text (deliveryMode: 'text') without aero_copy / viewOnce retries
+        const { PrgWaBot } = await import('../src/wa/client');
+        const botInstance = new PrgWaBot(fakeManager.config, { ownsStore: false });
+        const sentRawPayloads: Array<{ to: string; payload: unknown }> = [];
+        (botInstance as unknown as Record<string, unknown>).client = {
+          getState: () => ({ connected: true, registered: true, hasQr: false }),
+          getCredentials: () => ({ meJid: '6281200000000@s.whatsapp.net' }),
+          message: {
+            send: async (to: string, payload: unknown) => {
+              sentRawPayloads.push({ to, payload });
+              setTimeout(() => {
+                (botInstance as unknown as { deliveryWaiters: Map<string, (s: string) => void> })
+                  .deliveryWaiters.get('MSG-FAST-TEXT')?.('delivered');
+              }, 20);
+              return { id: 'MSG-FAST-TEXT', ack: { error: 0 } };
+            },
+          },
+        };
+        const t0 = Date.now();
+        const fastRes = await botInstance.sendOtp({
+          to: '081234567890',
+          code: '654321',
+          mode: 'text',
+          ttlMinutes: 5,
+        });
+        const elapsedMs = Date.now() - t0;
+        assert.equal(fastRes.delivered, true);
+        assert.equal(fastRes.deliveryMode, 'text');
+        assert.equal(fastRes.receiptStatus, 'delivered');
+        assert.equal(fastRes.mode, 'text');
+        assert.equal(sentRawPayloads.length, 1);
+        assert.equal(typeof sentRawPayloads[0]?.payload, 'string');
+        assert.ok(String(sentRawPayloads[0]?.payload).includes('*654321*'));
+        assert.ok(elapsedMs < 1500, `Expected fast OTP send <1500ms, got ${elapsedMs}ms`);
       } finally {
         await new Promise<void>((resolve) => concurrentServer.close(() => resolve()));
       }

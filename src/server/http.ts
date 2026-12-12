@@ -42,6 +42,9 @@ function parseSendMode(raw: unknown, fallback: VerificationSendMode = 'otp'): Ve
   if (v === 'activation' || v === 'aktivasi' || v === 'link' || v === 'click') {
     return 'activation';
   }
+  if (v === 'text' || v === 'plain' || v === 'txt') {
+    return 'text';
+  }
   if (v === 'otp' || v === 'code') {
     return 'otp';
   }
@@ -1057,8 +1060,8 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
             token: result.token ?? null,
             activationUrl: result.activationUrl ?? null,
             messageId: result.messageId,
-            delivered: result.delivered ?? true,
-            deliveryMode: result.deliveryMode ?? 'interactive_view_once_bot',
+            delivered: result.delivered ?? false,
+            deliveryMode: result.deliveryMode ?? 'text',
             receiptStatus: result.receiptStatus ?? null,
             attempts: result.attempts ?? [],
           },
@@ -1134,8 +1137,8 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
             activationUrl: result.activationUrl ?? null,
             messageId: result.messageId,
             expiresAt: result.expiresAt,
-            delivered: result.delivered ?? true,
-            deliveryMode: result.deliveryMode ?? 'interactive_view_once_bot',
+            delivered: result.delivered ?? false,
+            deliveryMode: result.deliveryMode ?? 'text',
             receiptStatus: result.receiptStatus ?? null,
             attempts: result.attempts ?? [],
           },
@@ -1278,8 +1281,8 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
               to: result.to,
               code: result.code,
               messageId: result.messageId,
-              delivered: result.delivered ?? true,
-              deliveryMode: result.deliveryMode ?? 'interactive_view_once_bot',
+              delivered: result.delivered ?? false,
+              deliveryMode: result.deliveryMode ?? 'text',
               receiptStatus: result.receiptStatus ?? null,
               attempts: result.attempts ?? [],
             },

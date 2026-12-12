@@ -1,7 +1,7 @@
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { proto, type Proto } from 'zapo-js';
 
-export type VerificationSendMode = 'otp' | 'activation';
+export type VerificationSendMode = 'otp' | 'activation' | 'text';
 
 export type AeroButtonInput =
   | { readonly type: 'copy'; readonly text: string; readonly code: string }

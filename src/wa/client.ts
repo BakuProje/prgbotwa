@@ -37,10 +37,7 @@ import {
   buildActivationQuickReplyMessage,
   buildActivationTemplateUrlMessage,
   buildActivationTextMessage,
-  buildOtpAeroStyleMessage,
-  buildOtpInteractiveMessage,
   buildOtpTextFallback,
-  buildOtpViewOnceV2Message,
   buildProgressAeroUrlMessage,
   buildProgressTemplateUrlMessage,
   buildProgressTextFallback,
@@ -195,6 +192,7 @@ export type OtpDeliveryMode =
   | 'interactive_view_once_bot'
   | 'interactive_view_once'
   | 'activation_link'
+  | 'text'
   | 'text_fallback';
 
 export interface SendProgressInput {
@@ -1150,7 +1148,7 @@ export class PrgWaBot {
       const urlSuffix = mode === 'activation' ? token : code;
       const wabaRes = await sendWabaTemplateMessage(this.config.waba, {
         toDigits: phoneDisplay,
-        mode,
+        mode: mode === 'activation' ? 'activation' : 'otp',
         code,
         token,
         urlSuffix,
@@ -1342,104 +1340,53 @@ export class PrgWaBot {
       };
     }
 
-    const otpAttempts = [
-      {
-        mode: 'aero_copy' as const,
-        payload: buildOtpAeroStyleMessage(otpOpts),
-        useBotNode: false,
-        wireOverride: { nativeFlowName: 'cta_copy', stripViewOnceMeta: true },
-      },
-      {
-        mode: 'interactive_view_once_v2_bot' as const,
-        payload: buildOtpViewOnceV2Message(otpOpts),
-        useBotNode: true,
-      },
-      {
-        mode: 'baileys7_cta_copy_direct' as const,
-        payload: buildOtpInteractiveMessage(otpOpts),
-        useBotNode: false,
-      },
-    ];
-
-    if (isGroupJid(jid)) {
-      const publish = await client.message.send(
-        jid,
-        otpAttempts[0].payload,
-        input.quote ? { quote: input.quote } : undefined
-      );
-      await this.recordOutgoingMailbox(jid, publish.id, otpAttempts[0].payload);
-      return {
-        to: jid,
-        code,
-        mode: 'otp',
-        messageId: publish.id,
-        publish,
-        delivered: true,
-        deliveryMode: 'aero_copy',
-        receiptStatus: null,
-      };
-    }
-
-    const { deliveredAttempt, diagnostics } = await this.tryInteractiveAttempts(
-      client,
+    const formattedText = buildOtpTextFallback(otpOpts);
+    const sendStart = Date.now();
+    const publish = await client.message.send(
       jid,
-      otpAttempts,
-      { quote: input.quote, stopOnAckAccepted: true }
-    );
-
-    if (deliveredAttempt) {
-      this.lastOtpDiagnostics = {
-        at: Date.now(),
-        to: jid,
-        deliveryMode: deliveredAttempt.mode,
-        delivered: true,
-        attempts: diagnostics,
-      };
-      return {
-        to: jid,
-        code,
-        mode: 'otp',
-        messageId: deliveredAttempt.publish.id,
-        publish: deliveredAttempt.publish,
-        delivered: true,
-        deliveryMode: deliveredAttempt.mode,
-        receiptStatus: deliveredAttempt.receiptStatus,
-        attempts: diagnostics,
-      };
-    }
-
-    const fallbackText = buildOtpTextFallback(otpOpts);
-    const fallbackPublish = await client.message.send(
-      jid,
-      fallbackText,
+      formattedText,
       input.quote ? { quote: input.quote } : undefined
     );
-    const fallbackReceipt = await this.waitForDeliveryReceipt(fallbackPublish.id, 2500);
-    diagnostics.push({
-      mode: 'text_fallback',
-      messageId: fallbackPublish.id,
-      ackError: typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0 ? fallbackPublish.ack.error : null,
-      ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
-      receiptStatus: fallbackReceipt,
-    });
+    const ackError =
+      typeof publish.ack?.error === 'number' && publish.ack.error !== 0 ? publish.ack.error : null;
+    const ackAttrs = publish.ackNode?.attrs ? { ...publish.ackNode.attrs } : undefined;
+    const receiptStatus =
+      isGroupJid(jid) || ackError !== null
+        ? null
+        : await this.waitForDeliveryReceipt(publish.id, 1500);
+    const delivered =
+      ackError === null && (isGroupJid(jid) ? true : Boolean(receiptStatus));
+    const responseMode = input.mode ?? 'otp';
+    const diagnostics: OtpAttemptDiagnostic[] = [
+      {
+        mode: 'text',
+        messageId: publish.id,
+        ackError,
+        ackAttrs,
+        receiptStatus,
+        ...(ackError !== null ? { errorMessage: `ackError=${ackError}` } : {}),
+      },
+    ];
     this.lastOtpDiagnostics = {
-      at: Date.now(),
+      at: sendStart,
       to: jid,
-      deliveryMode: 'text_fallback',
-      delivered: Boolean(fallbackReceipt),
+      deliveryMode: 'text',
+      delivered,
       attempts: diagnostics,
     };
-    await this.recordOutgoingMailbox(jid, fallbackPublish.id, { conversation: fallbackText });
+    if (ackError === null) {
+      await this.recordOutgoingMailbox(jid, publish.id, { conversation: formattedText });
+    }
 
     return {
       to: jid,
       code,
-      mode: 'otp',
-      messageId: fallbackPublish.id,
-      publish: fallbackPublish,
-      delivered: Boolean(fallbackReceipt),
-      deliveryMode: 'text_fallback',
-      receiptStatus: fallbackReceipt,
+      mode: responseMode,
+      messageId: publish.id,
+      publish,
+      delivered,
+      deliveryMode: 'text',
+      receiptStatus,
       attempts: diagnostics,
     };
   }
