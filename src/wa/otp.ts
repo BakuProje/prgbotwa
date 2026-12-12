@@ -84,15 +84,26 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
       ? 'SALIN KODE'
       : rawBtn;
 
-  const defaultBody = [
-    `*Kode Verifikasi Pendaftaran*`,
-    `Terima kasih telah mendaftar di layanan *PRG SPIN*.`,
-    ``,
-    `Kode Verifikasi (OTP) Anda:`,
-    `*${code}*`,
-    ``,
-    `Silakan masukkan ${code.length} digit kode di atas pada halaman verifikasi untuk mengaktifkan akun Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
-  ].join('\n');
+  const isClaimOrBilling = /klaim\s*hadiah|billing/i.test(headerTitle);
+  const defaultBody = isClaimOrBilling
+    ? [
+        `*Kode Verifikasi Klaim Hadiah*`,
+        `Permintaan verifikasi klaim hadiah Anda di *PRG BILLING / PRG SPIN*.`,
+        ``,
+        `Kode Verifikasi (OTP) Anda:`,
+        `*${code}*`,
+        ``,
+        `Silakan masukkan ${code.length} digit kode di atas untuk menyelesaikan proses klaim hadiah Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
+      ].join('\n')
+    : [
+        `*Kode Verifikasi Pendaftaran*`,
+        `Terima kasih telah mendaftar di layanan *PRG SPIN*.`,
+        ``,
+        `Kode Verifikasi (OTP) Anda:`,
+        `*${code}*`,
+        ``,
+        `Silakan masukkan ${code.length} digit kode di atas pada halaman verifikasi untuk mengaktifkan akun Anda. Demi keamanan, kode ini berlaku selama *${ttlMinutes} menit*. Tekan tombol *Salin Kode OTP* di bawah untuk menyalin kode secara otomatis.`,
+      ].join('\n');
 
   const bodyText = options.body?.trim()
     ? options.body.trim().replaceAll('{code}', code)
@@ -703,7 +714,7 @@ export function resolveProgressContent(options: ProgressNotificationOptions): {
   const defaultBody = [
     `*Notifikasi Progres ${hours} Jam*`,
     `Halo *${memberLabel}*,`,
-    `Selamat! Progres bermain Anda telah mencapai *${hours} jam* di *PRG SPIN*.${rewardLine}`,
+    `Selamat! Total jam bermain Anda telah mencapai *${hours} Jam* di *PRG SPIN*.${rewardLine}`,
     `Tekan tombol *${buttonText}* di bawah untuk langsung masuk ke website *PRG SPIN*.`,
   ].join('\n');
 

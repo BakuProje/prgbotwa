@@ -1446,7 +1446,14 @@ export class PrgWaBot {
     const targetUrl = input.targetUrl?.trim() || this.config.appUrl || this.config.defaultPrgSpinUrl || 'https://prgspin.web.id';
 
     const dedupe = input.dedupeKey?.trim();
-    const scopedDedupe = dedupe ? `${this.sessionId}:${dedupe}` : '';
+    const hasHoursScopedMarker = dedupe
+      ? new RegExp(`(^|[-_:])${hours}h?($|[-_:])`, 'i').test(dedupe)
+      : false;
+    const scopedDedupe = dedupe
+      ? hasHoursScopedMarker
+        ? `${this.sessionId}:${dedupe}`
+        : `${this.sessionId}:h${hours}:${dedupe}`
+      : '';
     if (scopedDedupe && this.progressDedupe.has(scopedDedupe)) {
       return {
         to: jid,
@@ -1491,15 +1498,19 @@ export class PrgWaBot {
 
     if (isGroupJid(jid)) {
       const publish = await client.message.send(jid, progressAttempts[0].payload);
+      const groupAckError =
+        typeof publish.ack?.error === 'number' && publish.ack.error !== 0 ? publish.ack.error : null;
       await this.recordOutgoingMailbox(jid, publish.id, progressAttempts[0].payload);
-      if (scopedDedupe) this.progressDedupe.markSent(scopedDedupe);
+      if (groupAckError === null && scopedDedupe) {
+        this.progressDedupe.markSent(scopedDedupe);
+      }
       return {
         to: jid,
         hours,
         targetUrl,
         messageId: publish.id,
         publish,
-        delivered: true,
+        delivered: groupAckError === null,
         deliveryMode: 'aero_url',
         receiptStatus: null,
       };
@@ -1536,22 +1547,31 @@ export class PrgWaBot {
       const fallbackText = buildProgressTextFallback(progressOpts);
       const fallbackPublish = await client.message.send(jid, fallbackText);
       const fallbackReceipt = await this.waitForDeliveryReceipt(fallbackPublish.id, 2600);
+      const fallbackAckError =
+        typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0
+          ? fallbackPublish.ack.error
+          : null;
       await this.recordOutgoingMailbox(jid, fallbackPublish.id, { conversation: fallbackText });
       diagnostics.push({
         mode: 'text_fallback',
         messageId: fallbackPublish.id,
-        ackError: typeof fallbackPublish.ack?.error === 'number' && fallbackPublish.ack.error !== 0 ? fallbackPublish.ack.error : null,
+        ackError: fallbackAckError,
         ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
         receiptStatus: fallbackReceipt,
       });
-      if (scopedDedupe) this.progressDedupe.markSent(scopedDedupe);
+      if (fallbackAckError === null && scopedDedupe) {
+        this.progressDedupe.markSent(scopedDedupe);
+      }
       this.lastOtpDiagnostics = {
         at: Date.now(),
         to: jid,
         deliveryMode: 'text_fallback',
-        delivered: Boolean(fallbackReceipt),
+        delivered: fallbackAckError === null && Boolean(fallbackReceipt),
         attempts: diagnostics,
       };
+      if (fallbackAckError !== null) {
+        throw new Error(`WhatsApp belum terhubung atau menolak pengiriman pesan (ack error=${fallbackAckError}).`);
+      }
       return {
         to: jid,
         hours,

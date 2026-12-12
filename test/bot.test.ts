@@ -988,6 +988,52 @@ test('security hardening: auth, rate limiting, validation, URL allowlist, CORS, 
       assert.equal(envKeyStore.authenticate('file-admin-key').ok, true);
       assert.equal(envKeyStore.authenticate('prg-bot-env-key-999').ok, true);
       assert.equal(envKeyStore.authenticate('invalid-env-key').ok, false);
+
+      // 7. PRGBilling OTP klaim hadiah + 503 when WA disconnected on /api/send-progress
+      const billingOtpMsg = buildOtpInteractiveMessage({
+        code: '842190',
+        header: 'PRG BILLING • KLAIM HADIAH',
+        buttonText: 'Salin Kode OTP',
+        ttlMinutes: 5,
+      });
+      assert.equal(billingOtpMsg.interactiveMessage?.header?.title, 'PRG BILLING • KLAIM HADIAH');
+      assert.ok(billingOtpMsg.interactiveMessage?.body?.text?.includes('Klaim Hadiah'));
+      assert.equal(billingOtpMsg.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name, 'cta_copy');
+
+      const progFailDedupe = new PersistentDedupeStore(testDbPath, true);
+      const disconnectedFakeManager = {
+        ...fakeManager,
+        sendProgressNotification: async () => {
+          throw new Error('PRG BOT (prg-bot) belum terhubung ke WhatsApp (status: close).');
+        },
+      } as unknown as SessionManager;
+      const disconnectedServer = createBotHttpServer(disconnectedFakeManager);
+      await new Promise<void>((resolve) => disconnectedServer.listen(0, '127.0.0.1', resolve));
+      const discAddr = disconnectedServer.address();
+      assert.ok(discAddr && typeof discAddr === 'object');
+      try {
+        const discRes = await fetch(`http://127.0.0.1:${discAddr.port}/api/send-progress`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': 'sec-admin-key-123456' },
+          body: JSON.stringify({
+            phone: '081234567890',
+            hours: 10,
+            memberName: 'kuzuroken',
+            rewardText: '+1 Tiket Spin Gratis',
+            buttonText: 'BUKA PRG SPIN',
+            dedupeKey: 'progress-10h-kuzuroken',
+          }),
+        });
+        assert.equal(discRes.status, 503);
+        assert.equal(progFailDedupe.has('prg-bot:progress-10h-kuzuroken'), false);
+      } finally {
+        await new Promise<void>((resolve) => disconnectedServer.close(() => resolve()));
+      }
+
+      // Dedupe milestone keys for 10h and 20h do not collide
+      progFailDedupe.markSent('prg-bot:progress-10h-kuzuroken');
+      assert.equal(progFailDedupe.has('prg-bot:progress-10h-kuzuroken'), true);
+      assert.equal(progFailDedupe.has('prg-bot:progress-20h-kuzuroken'), false);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

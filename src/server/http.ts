@@ -1262,7 +1262,10 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
         rawMessage.startsWith('PayloadTooLarge:') ? 413 :
         rawMessage.startsWith('Forbidden:') ? 403 :
         rawMessage.includes('tidak ditemukan') ? 404 :
-        rawMessage.includes('belum terhubung') || rawMessage.includes('belum ditautkan') || rawMessage.includes('Belum ada sesi') ? 503 :
+        rawMessage.includes('belum dijalankan') ||
+        rawMessage.includes('belum terhubung') ||
+        rawMessage.includes('belum ditautkan') ||
+        rawMessage.includes('Belum ada sesi') ? 503 :
         rawMessage.includes('tidak valid') ||
         rawMessage.includes('wajib') ||
         rawMessage.includes('JSON') ||
