@@ -95,6 +95,7 @@ export function resolveOtpContent(options: OtpMessageOptions): BuiltOtpContent {
   const defaultBody = isClaimOrBilling
     ? [
       `Kode OTP untuk klaim hadiah *${rewardLabel}* Anda:`,
+      ``,
       `*${code}*`,
       ``,
       `Sebutkan kode ini ke kasir *PRG BILLING*.`,
