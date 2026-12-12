@@ -1255,7 +1255,7 @@ export class PrgWaBot {
         client,
         jid,
         activationAttempts,
-        { quote: input.quote }
+        { quote: input.quote, stopOnAckAccepted: true }
       );
 
       if (deliveredAttempt) {
@@ -1384,7 +1384,7 @@ export class PrgWaBot {
       client,
       jid,
       otpAttempts,
-      { quote: input.quote }
+      { quote: input.quote, stopOnAckAccepted: true }
     );
 
     if (deliveredAttempt) {
@@ -1457,8 +1457,14 @@ export class PrgWaBot {
     );
 
     const dedupe = input.dedupeKey?.trim();
-    const scopedDedupe = dedupe ? `${this.sessionId}:${dedupe}` : '';
-    if (scopedDedupe && (this.progressDedupe.has(scopedDedupe) || this.inFlightDedupeKeys.has(scopedDedupe))) {
+    const scopedDedupe = dedupe
+      ? `${this.sessionId}:${dedupe}`
+      : `${this.sessionId}:auto_progress:${jid}:${hours}`;
+    const hasExplicitDedupe = Boolean(dedupe);
+    if (
+      (hasExplicitDedupe && this.progressDedupe.has(scopedDedupe)) ||
+      this.inFlightDedupeKeys.has(scopedDedupe)
+    ) {
       return {
         to: jid,
         hours,
@@ -1474,9 +1480,7 @@ export class PrgWaBot {
       };
     }
 
-    if (scopedDedupe) {
-      this.inFlightDedupeKeys.add(scopedDedupe);
-    }
+    this.inFlightDedupeKeys.add(scopedDedupe);
 
     try {
       const client = this.ensureConnected();
@@ -1512,7 +1516,7 @@ export class PrgWaBot {
         const groupAckError =
           typeof publish.ack?.error === 'number' && publish.ack.error !== 0 ? publish.ack.error : null;
         await this.recordOutgoingMailbox(jid, publish.id, progressAttempts[0].payload);
-        if (groupAckError === null && scopedDedupe) {
+        if (groupAckError === null && hasExplicitDedupe) {
           this.progressDedupe.markSent(scopedDedupe);
         }
         return {
@@ -1534,7 +1538,7 @@ export class PrgWaBot {
         { stopOnAckAccepted: true }
       );
       if (deliveredAttempt) {
-        if (scopedDedupe) this.progressDedupe.markSent(scopedDedupe);
+        if (hasExplicitDedupe) this.progressDedupe.markSent(scopedDedupe);
         this.lastOtpDiagnostics = {
           at: Date.now(),
           to: jid,
@@ -1571,7 +1575,7 @@ export class PrgWaBot {
           ackAttrs: fallbackPublish.ackNode?.attrs ? { ...fallbackPublish.ackNode.attrs } : undefined,
           receiptStatus: fallbackReceipt,
         });
-        if (fallbackAckError === null && scopedDedupe) {
+        if (fallbackAckError === null && hasExplicitDedupe) {
           this.progressDedupe.markSent(scopedDedupe);
         }
         this.lastOtpDiagnostics = {
@@ -1617,9 +1621,7 @@ export class PrgWaBot {
         attempts: diagnostics,
       };
     } finally {
-      if (scopedDedupe) {
-        this.inFlightDedupeKeys.delete(scopedDedupe);
-      }
+      this.inFlightDedupeKeys.delete(scopedDedupe);
     }
   }
 

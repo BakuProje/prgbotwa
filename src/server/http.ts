@@ -899,8 +899,10 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
         );
         const rawHours = pickPositiveNumber(body, 'hours', 'progressHours', 'targetHours', 'jam') ?? 10;
         const cycleHours = Math.min(10, Math.round(rawHours * 10) / 10);
-        const inFlightScopeKey = dedupeKey ? `${sessionId ?? 'default'}:${dedupeKey}` : '';
-        if (inFlightScopeKey && inFlightDedupeKeys.has(inFlightScopeKey)) {
+        const inFlightScopeKey = dedupeKey
+          ? `dedupe:${dedupeKey}`
+          : `progress:${normalizedJid}:${cycleHours}`;
+        if (inFlightDedupeKeys.has(inFlightScopeKey)) {
           sendJson(
             res,
             200,
@@ -919,9 +921,7 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
           );
           return;
         }
-        if (inFlightScopeKey) {
-          inFlightDedupeKeys.add(inFlightScopeKey);
-        }
+        inFlightDedupeKeys.add(inFlightScopeKey);
         try {
           const result = await manager.sendProgressNotification(
             {
@@ -982,9 +982,7 @@ export function createBotHttpServer(manager: SessionManager, options: HttpServer
           );
           return;
         } finally {
-          if (inFlightScopeKey) {
-            inFlightDedupeKeys.delete(inFlightScopeKey);
-          }
+          inFlightDedupeKeys.delete(inFlightScopeKey);
         }
       }
 
